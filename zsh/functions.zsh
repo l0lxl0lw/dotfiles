@@ -571,37 +571,11 @@ _hubs_codex_config() {
 claude_merge_config() { hubs_sync --tool claude "$@" }
 codex_merge_config() { hubs_sync --tool codex "$@" }
 
-# Agents launched inside herdr start in yolo mode. The Herdr app hardcodes its
-# launch commands (`claude`, `codex --no-daemon`, `opencode`) but runs them
-# through `zsh -lic`, so these wrappers are the only hook. App panes carry
-# HC_TERMINAL_SOCKET under herdr-core/ (TERM_PROGRAM stays the outer terminal's);
-# the herdr TUI sets HERDR_PANE_ID. Only top-level launches get the flag, so subcommands such as
-# `claude mcp list` are untouched. HERDR_YOLO=0 opts out.
-#   _herdr_yolo_args <tool> [args...]   -> $reply holds the args to pass on
-_herdr_yolo_args() {
-  local tool=$1; shift
-  reply=("$@")
-  [[ ${HERDR_YOLO:-1} != 0 ]] || return 0
-  [[ ${HC_TERMINAL_SOCKET-} == */herdr-core/* || -n ${HERDR_PANE_ID-} || ${TERM_PROGRAM-} == herdr ]] || return 0
-  [[ $# -eq 0 || $1 == -* ]] || return 0
-  case $tool in
-    claude)
-      (( ${@[(I)--dangerously-skip-permissions|--permission-mode*]} )) ||
-        reply=(--dangerously-skip-permissions "$@") ;;
-    codex)
-      (( ${@[(I)--dangerously-bypass-approvals-and-sandbox|--yolo|--full-auto|-s|--sandbox*|-a|--ask-for-approval*]} )) ||
-        reply=(--dangerously-bypass-approvals-and-sandbox "$@") ;;
-    opencode)
-      (( ${@[(I)--auto]} )) || reply=(--auto "$@") ;;
-  esac
-}
-
 # Sync the active hubs into Codex, expose this repository's Claude skills only
 # while the process is alive, then hand off to the real binary.
 codex() {
-  local -a reply; _herdr_yolo_args codex "$@"; set -- "${reply[@]}"
   if ! _agentcfg_enabled codex; then command codex "$@"; return $?; fi
-  hubs_sync --tool codex --tool herdr-app || return
+  hubs_sync --tool codex || return
 
   local stage="" exit_code=1
   stage=$(_codex_stage_repo_claude_skills) || return
@@ -620,27 +594,16 @@ codex() {
 # Sync the active hubs into Claude, then hand off to the real binary. Claude
 # reads a repository's own .claude/ natively, so nothing is staged.
 claude() {
-  local -a reply; _herdr_yolo_args claude "$@"; set -- "${reply[@]}"
   if ! _agentcfg_enabled claude; then command claude "$@"; return $?; fi
-  hubs_sync --tool claude --tool herdr-app || return
+  hubs_sync --tool claude || return
   command claude "$@"
 }
 
 # Same for OpenCode, which reads ~/.config/opencode.
 opencode() {
-  local -a reply; _herdr_yolo_args opencode "$@"; set -- "${reply[@]}"
   if ! _agentcfg_enabled opencode; then command opencode "$@"; return $?; fi
-  hubs_sync --tool opencode --tool herdr-app || return
+  hubs_sync --tool opencode || return
   command opencode "$@"
-}
-
-# Sync the hubs' herdr plugins and keys when herdr starts its UI; subcommands
-# (herdr plugin ..., herdr pane ...) go straight to the binary.
-herdr() {
-  if [[ $# -eq 0 || "$1" == -* ]] && _agentcfg_enabled herdr; then
-    hubs_sync --tool herdr || return
-  fi
-  command herdr "$@"
 }
 
 # Link ~/dotfiles/ai/grok into ~/.grok (skills, agents, hooks, AGENTS.md, settings).

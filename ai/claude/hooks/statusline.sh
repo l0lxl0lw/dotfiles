@@ -186,9 +186,8 @@ meter() {
 
 # Line 1: where you are.
 #
-# Inside a repo the path is mostly a repeat: a worktree under
-# ~/.herdr/worktrees/<repo>/<branch> spells out the repo and branch that follow
-# it. So the path is dropped at the repo root and shown relative to the root in
+# Inside a repo the path is mostly a repeat: a worktree path such as
+# ~/personal/trees/<task>-<repo> spells out the repo and branch that follow it. So the path is dropped at the repo root and shown relative to the root in
 # a subfolder; the repo name and branch carry the location. Outside a repo the
 # full path is still the only thing that says where you are.
 dir_path=${PWD/#$HOME/\~}
@@ -306,20 +305,6 @@ else
     fi
   fi
 fi
-# Keep the latest rate limits on disk for the Herdr app's usage view (zubot's
-# herdr-app/mods/zubot-usage): this payload is the only place Claude Code exposes
-# them. One file per account; written via a temp file so a reader never sees half.
-if [ -n "$claude_account" ] && command -v jq &>/dev/null; then
-  usage_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zubot/usage"
-  usage_file="$usage_dir/claude-$(printf '%s' "$claude_account" | tr -c 'A-Za-z0-9._@-' '_').json"
-  if mkdir -p "$usage_dir" 2>/dev/null; then
-    printf '%s' "$input" | jq -c --arg a "$claude_account" \
-      'select(.rate_limits != null) | {account: $a, ts: (now | floor), rate_limits}' \
-      > "$usage_file.$$" 2>/dev/null
-    if [ -s "$usage_file.$$" ]; then mv -f "$usage_file.$$" "$usage_file"; else rm -f "$usage_file.$$"; fi
-  fi
-fi
-
 [ -n "$claude_account" ] && claude_account="\033[38;2;189;147;249mclaude:${claude_account}${reset}"
 
 # Repo and branch lead; the subfolder (if any) follows them, since it is only

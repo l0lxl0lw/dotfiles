@@ -269,164 +269,6 @@ hubs_sync_instructions() {
   return 0
 }
 
-# The herdr binary, or nothing when it is not installed. HERDR_CLI_COMMAND
-# overrides; `whence -p` skips the herdr() wrapper in functions.zsh.
-_hubs_herdr_cli() {
-  local herdr="${HERDR_CLI_COMMAND:-}"
-  [[ -n "$herdr" ]] || herdr=$(whence -p herdr 2>/dev/null) || return 1
-  [[ -x "$herdr" ]] && print -r -- "$herdr"
-}
-
-# _hubs_herdr_local_plugins <herdr>: "<id>\t<root>" for each linked (local)
-# plugin herdr knows about.
-_hubs_herdr_local_plugins() {
-  "$1" plugin list --json 2>/dev/null | python3 -I -c '
-import json, sys
-try:
-    plugins = json.load(sys.stdin)["result"]["plugins"]
-except Exception:
-    sys.exit(0)
-for p in plugins:
-    if p.get("source", {}).get("kind") == "local":
-        print(p["plugin_id"] + "\t" + p["plugin_root"])
-'
-}
-
-# hubs_sync_herdr <hub>...
-# Link every hub's herdr/plugins/<name>/ into herdr and write every hub's
-# herdr/keys.toml as one managed block in herdr's config.toml. A later hub wins
-# a plugin folder name. Linking again refreshes herdr's copy of the manifest,
-# so every run relinks; only new links are counted. Hub plugins that are gone
-# are unlinked, which needs a running herdr server; without one they are
-# reported and left for the next sync.
-hubs_sync_herdr() {
-  emulate -L zsh
-  setopt extended_glob
-  local herdr hub dir key id root conf before after body=""
-  local beg='# >>> dotfiles hubs >>>' fin='# <<< dotfiles hubs <<<'
-  herdr=$(_hubs_herdr_cli) || return 0
-  local -A want current
-  for hub in "$@"; do
-    for dir in "$hub"/herdr/plugins/*(N/); do
-      [[ -f "$dir/herdr-plugin.toml" ]] || continue
-      key="${dir:t}"; dir="${dir:A}"
-      (( ${+want[$key]} )) && echo "override herdr plugin '$key': $dir over ${want[$key]}"
-      want[$key]="$dir"
-    done
-  done
-  local line
-  for line in ${(f)"$(_hubs_herdr_local_plugins "$herdr")"}; do
-    [[ "$line" == *$'\t'* ]] || continue
-    current[${line#*$'\t'}]="${line%%$'\t'*}"
-  done
-  for key in ${(ko)want}; do
-    dir="${want[$key]}"
-    if (( _HUBS_DRY )); then
-      (( ${+current[$dir]} )) || { echo "would link herdr plugin $dir"; (( _AGENTCFG_LINKED++ )) }
-      continue
-    fi
-    if "$herdr" plugin link "$dir" >/dev/null 2>&1; then
-      (( ${+current[$dir]} )) || (( _AGENTCFG_LINKED++ ))
-    else
-      echo "hubs_sync: herdr plugin link failed for $dir; run 'herdr plugin link $dir' to see why" >&2
-      (( _AGENTCFG_SKIPPED++ ))
-    fi
-  done
-  # A plugin herdr linked from some hub's herdr/plugins/ that the hubs no longer provide.
-  local -a wanted_dirs=("${(@v)want}")
-  for root id in "${(@kv)current}"; do
-    [[ "$root" == */herdr/plugins/* ]] || continue
-    (( ${wanted_dirs[(Ie)$root]} )) && continue
-    _hubs_under_root "$root" || continue
-    if (( _HUBS_DRY )); then echo "would unlink herdr plugin $id"; (( _AGENTCFG_REMOVED++ )); continue; fi
-    if "$herdr" plugin unlink "$id" >/dev/null 2>&1; then
-      (( _AGENTCFG_REMOVED++ ))
-    else
-      echo "hubs_sync: could not unlink herdr plugin $id (is the herdr server running?); the next sync retries" >&2
-    fi
-  done
-
-  for hub in "$@"; do
-    [[ -f "$hub/herdr/keys.toml" ]] || continue
-    body+="# ${hub:t}"$'\n'"$(<"$hub/herdr/keys.toml")"$'\n\n'
-  done
-  body="${body%%$'\n'##}"
-  conf="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
-  [[ -n "$body" || ( -f "$conf" && ! -L "$conf" ) ]] || return 0
-  local had=0; before=""; after=""
-  [[ -f "$conf" ]] && { had=1; before=$(<"$conf") }
-  # Its status is unreliable (a first write can return 1); compare instead.
-  _hubs_splice_block "$conf" "$beg" "$fin" "$body" || true
-  [[ -f "$conf" ]] && after=$(<"$conf")
-  [[ "$before" != "$after" ]] || return 0
-  # Keys herdr rejects would make it fall back to default keys; put the file back.
-  if ! "$herdr" config check >/dev/null 2>&1; then
-    if (( had )); then print -r -- "$before" > "$conf"; else command rm -f -- "$conf"; fi
-    echo "hubs_sync: herdr rejects the hub keys (herdr/keys.toml); $conf left as it was" >&2
-    (( _AGENTCFG_SKIPPED++ ))
-    return 0
-  fi
-  "$herdr" server reload-config >/dev/null 2>&1 || true
-  return 0
-}
-
-# _hubs_herdr_app_stamp <file>...: each file's path and contents (all small),
-# so an unchanged set of inputs can skip the merge. Whole-second mtimes would
-# miss two edits in the same second.
-_hubs_herdr_app_stamp() {
-  local f
-  for f in "$@"; do
-    print -r -- "== $f"
-    [[ -f "$f" ]] && print -r -- "$(<"$f")"
-  done
-}
-
-# hubs_sync_herdr_app <hub>...
-# Merge every hub's herdr-app/keys.json into the Herdr app's keys.json, which
-# the app reloads live. herdr_app_keys.py does the merge and remembers which
-# keys it wrote. The agent wrappers run this on every launch, so a stamp of the
-# inputs skips the merge (a python3 start) when nothing changed.
-hubs_sync_herdr_app() {
-  emulate -L zsh
-  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app" hub out line
-  local state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles"
-  local state="$state_dir/herdr-app-keys.json" stamp_file="$state_dir/herdr-app-keys.stamp"
-  local -a files counts flags
-  # The app writes its default keys.json on first start; never create a partial one.
-  [[ -f "$dir/keys.json" ]] || return 0
-  for hub in "$@"; do
-    [[ -f "$hub/herdr-app/keys.json" ]] && files+=("$hub/herdr-app/keys.json")
-  done
-  (( ${#files} )) || [[ -f "$state" ]] || return 0
-  if (( _HUBS_DRY )); then
-    flags=(--dry-run)
-  elif [[ -f "$stamp_file" && "$(<"$stamp_file")" == "$(_hubs_herdr_app_stamp "$dir/keys.json" "${files[@]}")" ]]; then
-    return 0
-  fi
-  out=$(python3 -I "$_HUBS_DOTFILES/zsh/herdr_app_keys.py" "${flags[@]}" "$dir/keys.json" "$state" "${files[@]}") \
-    || { echo "hubs_sync: herdr-app key merge failed; $dir/keys.json left as it was" >&2; (( _AGENTCFG_SKIPPED++ )); return 0 }
-  for line in ${(f)out}; do
-    if [[ "$line" == counts\ * ]]; then
-      counts=(${=line#counts })
-      (( _AGENTCFG_LINKED += counts[1], _AGENTCFG_REMOVED += counts[2], _AGENTCFG_SKIPPED += counts[3] ))
-    else
-      print -r -- "$line"
-    fi
-  done
-  (( _HUBS_DRY )) && return 0
-  mkdir -p "$state_dir" && _hubs_herdr_app_stamp "$dir/keys.json" "${files[@]}" > "$stamp_file"
-  return 0
-}
-
-# _hubs_under_root <path>: true when the path lies in a hub or former root.
-_hubs_under_root() {
-  local root
-  for root in "${(@f)$(_hubs_roots)}"; do
-    [[ "$1" == "$root"/* || "$1" == "${root:A}"/* ]] && return 0
-  done
-  return 1
-}
-
 # hubs_doctor: the hubs file, each hub's state and render drift, per-tool
 # counts of hub links and generated copies, and Orca's hook status.
 hubs_doctor() {
@@ -463,7 +305,7 @@ hubs_doctor() {
   return 0
 }
 
-# hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr|herdr-app]...
+# hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode]...
 # Give every selected tool the active hubs' skills, agents and persona block,
 # plus the tool-specific extras. Silent when nothing changes.
 hubs_sync() {
@@ -481,7 +323,7 @@ hubs_sync() {
               done; shift;;
       --codex-home) codex_home="$1"; shift;;
       --tool) tools+=("$1"); shift;;
-      *) echo "usage: hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr|herdr-app]..." >&2
+      *) echo "usage: hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode]..." >&2
          return 2;;
     esac
   done
@@ -515,10 +357,6 @@ hubs_sync() {
     _hubs_tool_on opencode "$opencode_dir" && hubs_sync_skills "$opencode_dir/skills" "${hubs[@]}"
     hubs_sync_agents "${hubs[@]}"
     hubs_sync_instructions "${hubs[@]}"
-    # herdr has no config dir until it first runs, so gate on the binary.
-    _hubs_tool_on herdr "$HOME" && hubs_sync_herdr "${hubs[@]}"
-    # The Herdr app is a GUI with no wrapper; the agent wrappers ask for it too.
-    _hubs_tool_on herdr-app "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app" && hubs_sync_herdr_app "${hubs[@]}"
   fi
   _hubs_tool_on claude "$claude_dir" && _hubs_claude_settings "$claude_dir"
   _hubs_tool_on codex "$codex_dir" && _hubs_codex_config "$codex_dir"

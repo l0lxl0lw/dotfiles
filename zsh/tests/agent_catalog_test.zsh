@@ -8,8 +8,7 @@ test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-catalog-test.XXXXXX"); test_tmp=${te
 trap 'command rm -rf -- "$test_tmp"' EXIT
 
 export HOME="$test_tmp/home" XDG_STATE_HOME="$test_tmp/state" XDG_CONFIG_HOME="$test_tmp/config"
-unset CODEX_HOME HC_TERMINAL_SOCKET HERDR_PANE_ID HERDR_YOLO
-export TERM_PROGRAM=test
+unset CODEX_HOME
 mkdir -p "$HOME/.codex" "$HOME/.claude" "$XDG_CONFIG_HOME/dotfiles"
 ln -s "$repo_root" "$HOME/dotfiles"
 
@@ -72,30 +71,5 @@ exit_code=0
 claude >/dev/null 2>&1 || exit_code=$?
 (( exit_code == 7 )) || fail "disabled claude wrapper returned $exit_code"
 [[ ! -e "$HOME/.claude" ]] || fail "disabled claude wrapper synced the catalog"
-
-# Inside a Herdr app pane the wrappers add each agent's yolo flag to top-level
-# launches only; HERDR_YOLO=0 opts out.
-for tool in codex opencode; do
-  print -r -- "#!/bin/sh
-printf '%s\n' \"\$@\" > '$report'" > "$fake_bin/$tool"
-  chmod +x "$fake_bin/$tool"
-done
-_agentcfg_enabled() { return 1 }
-export HC_TERMINAL_SOCKET="$test_tmp/herdr-core/default/default.sock"
-claude >/dev/null 2>&1 || true
-[[ "$(<"$report")" == --dangerously-skip-permissions ]] || fail "herdr claude got: $(<"$report")"
-codex --no-daemon >/dev/null 2>&1
-[[ "$(<"$report")" == $'--dangerously-bypass-approvals-and-sandbox\n--no-daemon' ]] || fail "herdr codex got: $(<"$report")"
-opencode >/dev/null 2>&1
-[[ "$(<"$report")" == --auto ]] || fail "herdr opencode got: $(<"$report")"
-claude mcp list >/dev/null 2>&1 || true
-[[ "$(<"$report")" == $'mcp\nlist' ]] || fail "herdr claude subcommand got: $(<"$report")"
-claude --permission-mode plan >/dev/null 2>&1 || true
-[[ "$(<"$report")" == $'--permission-mode\nplan' ]] || fail "herdr claude mode got: $(<"$report")"
-HERDR_YOLO=0 claude >/dev/null 2>&1 || true
-[[ -z "$(<"$report")" ]] || fail "HERDR_YOLO=0 claude got: $(<"$report")"
-unset HC_TERMINAL_SOCKET
-HERDR_PANE_ID=p1 claude >/dev/null 2>&1 || true
-[[ "$(<"$report")" == --dangerously-skip-permissions ]] || fail "herdr TUI claude got: $(<"$report")"
 
 print -- "agent catalog tests passed"
