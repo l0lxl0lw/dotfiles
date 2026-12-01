@@ -571,9 +571,33 @@ _hubs_codex_config() {
 claude_merge_config() { hubs_sync --tool claude "$@" }
 codex_merge_config() { hubs_sync --tool codex "$@" }
 
+# Agents launched inside herdr (TERM_PROGRAM=herdr) start in yolo mode. The
+# Herdr app hardcodes its launch commands (`claude`, `codex --no-daemon`,
+# `opencode`) but runs them through `zsh -lic`, so these wrappers are the only
+# hook. Only top-level launches get the flag, so subcommands such as
+# `claude mcp list` are untouched. HERDR_YOLO=0 opts out.
+#   _herdr_yolo_args <tool> [args...]   -> $reply holds the args to pass on
+_herdr_yolo_args() {
+  local tool=$1; shift
+  reply=("$@")
+  [[ $TERM_PROGRAM == herdr && ${HERDR_YOLO:-1} != 0 ]] || return 0
+  [[ $# -eq 0 || $1 == -* ]] || return 0
+  case $tool in
+    claude)
+      (( ${@[(I)--dangerously-skip-permissions|--permission-mode*]} )) ||
+        reply=(--dangerously-skip-permissions "$@") ;;
+    codex)
+      (( ${@[(I)--dangerously-bypass-approvals-and-sandbox|--yolo|--full-auto|-s|--sandbox*|-a|--ask-for-approval*]} )) ||
+        reply=(--dangerously-bypass-approvals-and-sandbox "$@") ;;
+    opencode)
+      (( ${@[(I)--auto]} )) || reply=(--auto "$@") ;;
+  esac
+}
+
 # Sync the active hubs into Codex, expose this repository's Claude skills only
 # while the process is alive, then hand off to the real binary.
 codex() {
+  local -a reply; _herdr_yolo_args codex "$@"; set -- "${reply[@]}"
   if ! _agentcfg_enabled codex; then command codex "$@"; return $?; fi
   hubs_sync --tool codex --tool herdr-app || return
 
@@ -594,6 +618,7 @@ codex() {
 # Sync the active hubs into Claude, then hand off to the real binary. Claude
 # reads a repository's own .claude/ natively, so nothing is staged.
 claude() {
+  local -a reply; _herdr_yolo_args claude "$@"; set -- "${reply[@]}"
   if ! _agentcfg_enabled claude; then command claude "$@"; return $?; fi
   hubs_sync --tool claude --tool herdr-app || return
   command claude "$@"
@@ -601,6 +626,7 @@ claude() {
 
 # Same for OpenCode, which reads ~/.config/opencode.
 opencode() {
+  local -a reply; _herdr_yolo_args opencode "$@"; set -- "${reply[@]}"
   if ! _agentcfg_enabled opencode; then command opencode "$@"; return $?; fi
   hubs_sync --tool opencode --tool herdr-app || return
   command opencode "$@"
