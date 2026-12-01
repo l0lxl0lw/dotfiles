@@ -606,6 +606,15 @@ opencode() {
   command opencode "$@"
 }
 
+# Sync the hubs' herdr plugins and keys when herdr starts its UI; subcommands
+# (herdr plugin ..., herdr pane ...) go straight to the binary.
+herdr() {
+  if [[ $# -eq 0 || "$1" == -* ]] && _agentcfg_enabled herdr; then
+    hubs_sync --tool herdr || return
+  fi
+  command herdr "$@"
+}
+
 # Link ~/dotfiles/ai/grok into ~/.grok (skills, agents, hooks, AGENTS.md, settings).
 #
 # Driven from two places, on purpose: the grok() wrapper below (which is the one

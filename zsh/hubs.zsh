@@ -269,6 +269,116 @@ hubs_sync_instructions() {
   return 0
 }
 
+# The herdr binary, or nothing when it is not installed. HERDR_CLI_COMMAND
+# overrides; `whence -p` skips the herdr() wrapper in functions.zsh.
+_hubs_herdr_cli() {
+  local herdr="${HERDR_CLI_COMMAND:-}"
+  [[ -n "$herdr" ]] || herdr=$(whence -p herdr 2>/dev/null) || return 1
+  [[ -x "$herdr" ]] && print -r -- "$herdr"
+}
+
+# _hubs_herdr_local_plugins <herdr>: "<id>\t<root>" for each linked (local)
+# plugin herdr knows about.
+_hubs_herdr_local_plugins() {
+  "$1" plugin list --json 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    plugins = json.load(sys.stdin)["result"]["plugins"]
+except Exception:
+    sys.exit(0)
+for p in plugins:
+    if p.get("source", {}).get("kind") == "local":
+        print(p["plugin_id"] + "\t" + p["plugin_root"])
+'
+}
+
+# hubs_sync_herdr <hub>...
+# Link every hub's herdr/plugins/<name>/ into herdr and write every hub's
+# herdr/keys.toml as one managed block in herdr's config.toml. A later hub wins
+# a plugin folder name. Linking again refreshes herdr's copy of the manifest,
+# so every run relinks; only new links are counted. Hub plugins that are gone
+# are unlinked, which needs a running herdr server; without one they are
+# reported and left for the next sync.
+hubs_sync_herdr() {
+  emulate -L zsh
+  setopt extended_glob
+  local herdr hub dir key id root conf before after body=""
+  local beg='# >>> dotfiles hubs >>>' fin='# <<< dotfiles hubs <<<'
+  herdr=$(_hubs_herdr_cli) || return 0
+  local -A want current
+  for hub in "$@"; do
+    for dir in "$hub"/herdr/plugins/*(N/); do
+      [[ -f "$dir/herdr-plugin.toml" ]] || continue
+      key="${dir:t}"; dir="${dir:A}"
+      (( ${+want[$key]} )) && echo "override herdr plugin '$key': $dir over ${want[$key]}"
+      want[$key]="$dir"
+    done
+  done
+  local line
+  for line in ${(f)"$(_hubs_herdr_local_plugins "$herdr")"}; do
+    [[ "$line" == *$'\t'* ]] || continue
+    current[${line#*$'\t'}]="${line%%$'\t'*}"
+  done
+  for key in ${(ko)want}; do
+    dir="${want[$key]}"
+    if (( _HUBS_DRY )); then
+      (( ${+current[$dir]} )) || { echo "would link herdr plugin $dir"; (( _AGENTCFG_LINKED++ )) }
+      continue
+    fi
+    if "$herdr" plugin link "$dir" >/dev/null 2>&1; then
+      (( ${+current[$dir]} )) || (( _AGENTCFG_LINKED++ ))
+    else
+      echo "hubs_sync: herdr plugin link failed for $dir; run 'herdr plugin link $dir' to see why" >&2
+      (( _AGENTCFG_SKIPPED++ ))
+    fi
+  done
+  # A plugin herdr linked from some hub's herdr/plugins/ that the hubs no longer provide.
+  local -a wanted_dirs=("${(@v)want}")
+  for root id in "${(@kv)current}"; do
+    [[ "$root" == */herdr/plugins/* ]] || continue
+    (( ${wanted_dirs[(Ie)$root]} )) && continue
+    _hubs_under_root "$root" || continue
+    if (( _HUBS_DRY )); then echo "would unlink herdr plugin $id"; (( _AGENTCFG_REMOVED++ )); continue; fi
+    if "$herdr" plugin unlink "$id" >/dev/null 2>&1; then
+      (( _AGENTCFG_REMOVED++ ))
+    else
+      echo "hubs_sync: could not unlink herdr plugin $id (is the herdr server running?); the next sync retries" >&2
+    fi
+  done
+
+  for hub in "$@"; do
+    [[ -f "$hub/herdr/keys.toml" ]] || continue
+    body+="# ${hub:t}"$'\n'"$(<"$hub/herdr/keys.toml")"$'\n\n'
+  done
+  body="${body%%$'\n'##}"
+  conf="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml"
+  [[ -n "$body" || ( -f "$conf" && ! -L "$conf" ) ]] || return 0
+  local had=0; before=""; after=""
+  [[ -f "$conf" ]] && { had=1; before=$(<"$conf") }
+  # Its status is unreliable (a first write can return 1); compare instead.
+  _hubs_splice_block "$conf" "$beg" "$fin" "$body" || true
+  [[ -f "$conf" ]] && after=$(<"$conf")
+  [[ "$before" != "$after" ]] || return 0
+  # Keys herdr rejects would make it fall back to default keys; put the file back.
+  if ! "$herdr" config check >/dev/null 2>&1; then
+    if (( had )); then print -r -- "$before" > "$conf"; else command rm -f -- "$conf"; fi
+    echo "hubs_sync: herdr rejects the hub keys (herdr/keys.toml); $conf left as it was" >&2
+    (( _AGENTCFG_SKIPPED++ ))
+    return 0
+  fi
+  "$herdr" server reload-config >/dev/null 2>&1 || true
+  return 0
+}
+
+# _hubs_under_root <path>: true when the path lies in a hub or former root.
+_hubs_under_root() {
+  local root
+  for root in "${(@f)$(_hubs_roots)}"; do
+    [[ "$1" == "$root"/* || "$1" == "${root:A}"/* ]] && return 0
+  done
+  return 1
+}
+
 # hubs_doctor: the hubs file, each hub's state and render drift, per-tool
 # counts of hub links and generated copies, and Orca's hook status.
 hubs_doctor() {
@@ -305,7 +415,7 @@ hubs_doctor() {
   return 0
 }
 
-# hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode]...
+# hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr]...
 # Give every selected tool the active hubs' skills, agents and persona block,
 # plus the tool-specific extras. Silent when nothing changes.
 hubs_sync() {
@@ -323,7 +433,7 @@ hubs_sync() {
               done; shift;;
       --codex-home) codex_home="$1"; shift;;
       --tool) tools+=("$1"); shift;;
-      *) echo "usage: hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode]..." >&2
+      *) echo "usage: hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr]..." >&2
          return 2;;
     esac
   done
@@ -357,6 +467,8 @@ hubs_sync() {
     _hubs_tool_on opencode "$opencode_dir" && hubs_sync_skills "$opencode_dir/skills" "${hubs[@]}"
     hubs_sync_agents "${hubs[@]}"
     hubs_sync_instructions "${hubs[@]}"
+    # herdr has no config dir until it first runs, so gate on the binary.
+    _hubs_tool_on herdr "$HOME" && hubs_sync_herdr "${hubs[@]}"
   fi
   _hubs_tool_on claude "$claude_dir" && _hubs_claude_settings "$claude_dir"
   _hubs_tool_on codex "$codex_dir" && _hubs_codex_config "$codex_dir"

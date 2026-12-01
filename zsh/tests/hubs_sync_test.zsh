@@ -10,6 +10,8 @@ trap 'command rm -rf -- "$test_tmp"' EXIT
 
 export HOME="$test_tmp/home" XDG_CONFIG_HOME="$test_tmp/config" XDG_STATE_HOME="$test_tmp/state"
 unset CODEX_HOME
+# Never reach a real herdr; the herdr tests install a stub.
+export HERDR_CLI_COMMAND="$test_tmp/no-herdr"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/dotfiles"
 ln -s "$repo_root" "$HOME/dotfiles"
 hubs_file="$XDG_CONFIG_HOME/dotfiles/hubs"
@@ -385,6 +387,133 @@ test_fix_absent_hubs_file_removes_nothing() {
   : > "$hubs_file"
   hubs_sync >/dev/null 2>&1
   [[ ! -L "$HOME/.claude/skills/honest-check" ]] || fail "empty hubs file did not remove links"
+}
+
+# --- herdr -------------------------------------------------------------------
+
+# A herdr stand-in: plugins live in $HERDR_STUB/plugins (id<TAB>root), calls are
+# logged to $HERDR_STUB/log, unlink fails while $HERDR_STUB/down exists, and
+# config check fails when config.toml contains BAD.
+herdr_stub() {
+  export HERDR_STUB="$test_tmp/herdr-stub" HERDR_CLI_COMMAND="$test_tmp/herdr-stub/herdr"
+  rm -rf "$HERDR_STUB"; mkdir -p "$HERDR_STUB"; : > "$HERDR_STUB/plugins"
+  cat > "$HERDR_CLI_COMMAND" <<'STUB'
+#!/usr/bin/env python3
+import json, os, re, sys
+d = os.environ["HERDR_STUB"]; a = sys.argv[1:]
+open(d + "/log", "a").write(" ".join(a) + "\n")
+rows = [l.rstrip("\n").split("\t") for l in open(d + "/plugins") if l.strip()]
+def save(rs): open(d + "/plugins", "w").write("".join(i + "\t" + r + "\n" for i, r in rs))
+if a[:2] == ["plugin", "list"]:
+    print(json.dumps({"result": {"plugins": [{"plugin_id": i, "plugin_root": r, "source": {"kind": "local"}} for i, r in rows]}}))
+elif a[:2] == ["plugin", "link"]:
+    pid = re.search(r'^id = "([^"]+)"', open(a[2] + "/herdr-plugin.toml").read(), re.M).group(1)
+    save([x for x in rows if x[0] != pid] + [[pid, os.path.realpath(a[2])]])
+elif a[:2] == ["plugin", "unlink"]:
+    if os.path.exists(d + "/down"): sys.exit(1)
+    save([x for x in rows if x[0] != a[2]])
+elif a[:2] == ["config", "check"]:
+    conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "herdr", "config.toml")
+    sys.exit(1 if "BAD" in open(conf).read() else 0)
+STUB
+  chmod +x "$HERDR_CLI_COMMAND"
+}
+herdr_conf() { print -r -- "$XDG_CONFIG_HOME/herdr/config.toml" }
+# make_herdr_plugin <hub> <folder> [<id>]
+make_herdr_plugin() {
+  mkdir -p "$1/herdr/plugins/$2"
+  print -r -- "id = \"${3:-$2}\"" > "$1/herdr/plugins/$2/herdr-plugin.toml"
+}
+# make_herdr_keys <hub> <key>
+make_herdr_keys() {
+  mkdir -p "$1/herdr"
+  print -r -- "[[keys.command]]
+key = \"$2\"
+type = \"plugin_action\"
+command = \"x.y\"" > "$1/herdr/keys.toml"
+}
+
+test_herdr_links_plugins_and_writes_keys() {
+  local zubot="$HOME/r1/zubot" out
+  herdr_stub; rm -rf "$XDG_CONFIG_HOME/herdr"
+  make_herdr_plugin "$zubot" zz.tools; make_herdr_keys "$zubot" "prefix+l"
+  out=$(hubs_sync --hubs "$zubot" --tool herdr 2>&1)
+  command grep -q "^zz.tools	${zubot:A}/herdr/plugins/zz.tools$" "$HERDR_STUB/plugins" || fail "plugin not linked: $(<"$HERDR_STUB/plugins")"
+  command grep -q 'key = "prefix+l"' "$(herdr_conf)" || fail "keys block missing"
+  command grep -q '^# >>> dotfiles hubs >>>$' "$(herdr_conf)" || fail "keys block has no markers"
+  command grep -q '^server reload-config$' "$HERDR_STUB/log" || fail "config not reloaded"
+  [[ "$out" == *"2 linked"* ]] || fail "expected plugin and keys counted, got: $out"
+  out=$(hubs_sync --hubs "$zubot" --tool herdr 2>&1)
+  [[ -z "$out" ]] || fail "second sync should be silent: $out"
+  (( $(command grep -c '^plugin link' "$HERDR_STUB/log") == 2 )) || fail "second sync did not relink to refresh the manifest"
+}
+
+test_herdr_keeps_user_config_around_block() {
+  local zubot="$HOME/r2/zubot" conf
+  herdr_stub; conf=$(herdr_conf); mkdir -p "${conf:h}"
+  print -r -- "theme = \"mine\"
+# >>> dotfiles hubs >>>
+# <<< dotfiles hubs <<<
+[ui]
+x = 1" > "$conf"
+  make_herdr_keys "$zubot" "prefix+k"
+  hubs_sync --hubs "$zubot" --tool herdr >/dev/null 2>&1
+  command grep -q '^theme = "mine"$' "$conf" && command grep -q '^x = 1$' "$conf" || fail "user config lost: $(<"$conf")"
+  command grep -q 'prefix+k' "$conf" || fail "keys not written between markers"
+}
+
+test_herdr_rejected_keys_restore_config() {
+  local zubot="$HOME/r3/zubot" conf err before
+  herdr_stub; conf=$(herdr_conf); mkdir -p "${conf:h}"
+  print -r -- "theme = \"mine\"
+# >>> dotfiles hubs >>>
+# <<< dotfiles hubs <<<" > "$conf"
+  before=$(<"$conf")
+  make_herdr_keys "$zubot" "BAD"
+  err=$(hubs_sync --hubs "$zubot" --tool herdr 2>&1 >/dev/null)
+  [[ "$(<"$conf")" == "$before" ]] || fail "rejected keys left in config: $(<"$conf")"
+  [[ "$err" == *"herdr rejects the hub keys"* ]] || fail "rejection not reported: $err"
+  ! command grep -q 'reload-config' "$HERDR_STUB/log" || fail "reloaded a rejected config"
+}
+
+test_herdr_later_hub_wins_folder_name() {
+  local zubot="$HOME/r4/zubot" azubot="$HOME/r4/azubot" out
+  herdr_stub
+  make_herdr_plugin "$zubot" tools zz.tools; make_herdr_plugin "$azubot" tools az.tools
+  out=$(hubs_sync --hubs "$zubot,$azubot" --tool herdr 2>&1)
+  [[ "$out" == *"override herdr plugin 'tools'"* ]] || fail "override not printed: $out"
+  command grep -q "^az.tools	" "$HERDR_STUB/plugins" || fail "later hub's plugin not linked"
+  ! command grep -q "^zz.tools	" "$HERDR_STUB/plugins" || fail "earlier hub's plugin linked too"
+}
+
+test_herdr_unlinks_removed_hub_plugin_only() {
+  local zubot="$HOME/r5/zubot" foreign="$HOME/r5/elsewhere/herdr/plugins/mine" err
+  herdr_stub
+  make_herdr_plugin "$zubot" zz.a; make_herdr_plugin "$zubot" zz.b
+  mkdir -p "$foreign"; print -r -- 'id = "my.own"' > "$foreign/herdr-plugin.toml"
+  "$HERDR_CLI_COMMAND" plugin link "$foreign"
+  hubs_sync --hubs "$zubot" --tool herdr >/dev/null 2>&1
+  command mv "$zubot/herdr/plugins/zz.b" "$HOME/r5/zz.b.gone"
+  touch "$HERDR_STUB/down"
+  err=$(hubs_sync --hubs "$zubot" --tool herdr 2>&1 >/dev/null)
+  [[ "$err" == *"could not unlink herdr plugin zz.b"* ]] || fail "server-down unlink not reported: $err"
+  command grep -q "^zz.b	" "$HERDR_STUB/plugins" || fail "plugin vanished although unlink failed"
+  rm -f "$HERDR_STUB/down"
+  hubs_sync --hubs "$zubot" --tool herdr >/dev/null 2>&1
+  ! command grep -q "^zz.b	" "$HERDR_STUB/plugins" || fail "removed hub plugin still linked"
+  command grep -q "^zz.a	" "$HERDR_STUB/plugins" || fail "remaining hub plugin unlinked"
+  command grep -q "^my.own	" "$HERDR_STUB/plugins" || fail "plugin outside the hubs was unlinked"
+}
+
+test_herdr_other_tools_and_missing_binary_leave_it_alone() {
+  local zubot="$HOME/r6/zubot"
+  herdr_stub
+  make_herdr_plugin "$zubot" zz.tools; make_herdr_keys "$zubot" "prefix+l"
+  hubs_sync --hubs "$zubot" --tool claude >/dev/null 2>&1
+  [[ ! -s "$HERDR_STUB/log" ]] || fail "--tool claude called herdr: $(<"$HERDR_STUB/log")"
+  export HERDR_CLI_COMMAND="$test_tmp/no-herdr"; rm -rf "$XDG_CONFIG_HOME/herdr"
+  hubs_sync --hubs "$zubot" --tool herdr >/dev/null 2>&1
+  [[ ! -e "$(herdr_conf)" ]] || fail "wrote herdr config without herdr installed"
 }
 
 for t in ${(ok)functions[(I)test_*]}; do

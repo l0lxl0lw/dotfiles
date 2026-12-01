@@ -100,14 +100,23 @@ A hub provides:
   .codex/agents/           committed render for Codex
   .opencode/agents/        committed render for OpenCode
   tiers.json               default tier -> model map; see agents/README.md
+  herdr/plugins/<name>/    herdr plugins, linked with `herdr plugin link`
+  herdr/keys.toml          herdr keybindings for them
   zsh/*.zsh                optional shell config
 ```
 
-`hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode]...`
+`hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr]...`
 links each hub's skills into each tool, symlinks Claude agents, renders Codex and
 OpenCode agents with the machine's `~/.config/dotfiles/tiers.json` overlay and
 copies them in, and writes one managed block of every hub's `persona/global.md`
 into `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`.
+When herdr is installed it also links each hub's `herdr/plugins/<name>/` into
+herdr (relinking every run, since herdr keeps a copy of the manifest), unlinks hub
+plugins that are gone (this needs a running herdr server; otherwise the next sync
+retries), and writes every hub's `herdr/keys.toml` as one managed block in
+`~/.config/herdr/config.toml`. Keys that `herdr config check` rejects are not
+kept; accepted ones are applied with `herdr server reload-config`. The `herdr`
+wrapper runs this sync when herdr starts its UI.
 A hub listed later wins a name collision, and every override is printed.
 `--dry-run` narrates instead of acting; `--hubs` and `--codex-home` serve a single
 hub into a private Codex home (an unattended bot, say); `--tool` limits the run.
