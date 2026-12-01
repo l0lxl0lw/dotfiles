@@ -571,16 +571,18 @@ _hubs_codex_config() {
 claude_merge_config() { hubs_sync --tool claude "$@" }
 codex_merge_config() { hubs_sync --tool codex "$@" }
 
-# Agents launched inside herdr (TERM_PROGRAM=herdr) start in yolo mode. The
-# Herdr app hardcodes its launch commands (`claude`, `codex --no-daemon`,
-# `opencode`) but runs them through `zsh -lic`, so these wrappers are the only
-# hook. Only top-level launches get the flag, so subcommands such as
+# Agents launched inside herdr start in yolo mode. The Herdr app hardcodes its
+# launch commands (`claude`, `codex --no-daemon`, `opencode`) but runs them
+# through `zsh -lic`, so these wrappers are the only hook. App panes carry
+# HC_TERMINAL_SOCKET under herdr-core/ (TERM_PROGRAM stays the outer terminal's);
+# the herdr TUI sets HERDR_PANE_ID. Only top-level launches get the flag, so subcommands such as
 # `claude mcp list` are untouched. HERDR_YOLO=0 opts out.
 #   _herdr_yolo_args <tool> [args...]   -> $reply holds the args to pass on
 _herdr_yolo_args() {
   local tool=$1; shift
   reply=("$@")
-  [[ $TERM_PROGRAM == herdr && ${HERDR_YOLO:-1} != 0 ]] || return 0
+  [[ ${HERDR_YOLO:-1} != 0 ]] || return 0
+  [[ ${HC_TERMINAL_SOCKET-} == */herdr-core/* || -n ${HERDR_PANE_ID-} || ${TERM_PROGRAM-} == herdr ]] || return 0
   [[ $# -eq 0 || $1 == -* ]] || return 0
   case $tool in
     claude)
