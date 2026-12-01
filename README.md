@@ -102,10 +102,11 @@ A hub provides:
   tiers.json               default tier -> model map; see agents/README.md
   herdr/plugins/<name>/    herdr plugins, linked with `herdr plugin link`
   herdr/keys.toml          herdr keybindings for them
+  herdr-app/keys.json      Herdr app keybindings, in its keys.json format
   zsh/*.zsh                optional shell config
 ```
 
-`hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr]...`
+`hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode|herdr|herdr-app]...`
 links each hub's skills into each tool, symlinks Claude agents, renders Codex and
 OpenCode agents with the machine's `~/.config/dotfiles/tiers.json` overlay and
 copies them in, and writes one managed block of every hub's `persona/global.md`
@@ -117,6 +118,14 @@ retries), and writes every hub's `herdr/keys.toml` as one managed block in
 `~/.config/herdr/config.toml`. Keys that `herdr config check` rejects are not
 kept; accepted ones are applied with `herdr server reload-config`. The `herdr`
 wrapper runs this sync when herdr starts its UI.
+When the Herdr app has written its `~/.config/herdr-app/keys.json`, every hub's
+`herdr-app/keys.json` bindings are merged into it; the app reloads it live. The
+sync remembers the keys it wrote (`~/.local/state/dotfiles/herdr-app-keys.json`),
+so a binding a hub drops is removed and one rebound by hand is kept. A key the
+file already binds to something else is reported and left alone. The app has no
+wrapper, so the `claude`, `codex` and `opencode` wrappers run this step too; it
+skips the merge when no input changed. Any edit makes the app stop upgrading
+keys.json to new default shortcuts, as its own docs say.
 A hub listed later wins a name collision, and every override is printed.
 `--dry-run` narrates instead of acting; `--hubs` and `--codex-home` serve a single
 hub into a private Codex home (an unattended bot, say); `--tool` limits the run.

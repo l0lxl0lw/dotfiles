@@ -575,7 +575,7 @@ codex_merge_config() { hubs_sync --tool codex "$@" }
 # while the process is alive, then hand off to the real binary.
 codex() {
   if ! _agentcfg_enabled codex; then command codex "$@"; return $?; fi
-  hubs_sync --tool codex || return
+  hubs_sync --tool codex --tool herdr-app || return
 
   local stage="" exit_code=1
   stage=$(_codex_stage_repo_claude_skills) || return
@@ -595,14 +595,14 @@ codex() {
 # reads a repository's own .claude/ natively, so nothing is staged.
 claude() {
   if ! _agentcfg_enabled claude; then command claude "$@"; return $?; fi
-  hubs_sync --tool claude || return
+  hubs_sync --tool claude --tool herdr-app || return
   command claude "$@"
 }
 
 # Same for OpenCode, which reads ~/.config/opencode.
 opencode() {
   if ! _agentcfg_enabled opencode; then command opencode "$@"; return $?; fi
-  hubs_sync --tool opencode || return
+  hubs_sync --tool opencode --tool herdr-app || return
   command opencode "$@"
 }
 

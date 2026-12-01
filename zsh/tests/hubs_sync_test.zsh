@@ -516,6 +516,78 @@ test_herdr_other_tools_and_missing_binary_leave_it_alone() {
   [[ ! -e "$(herdr_conf)" ]] || fail "wrote herdr config without herdr installed"
 }
 
+# --- Herdr app (keys.json) -------------------------------------------------------
+
+app_keys() { print -r -- "$XDG_CONFIG_HOME/herdr-app/keys.json" }
+# fresh_app_keys: the app's own keys.json, with one key the person uses.
+fresh_app_keys() {
+  rm -rf "$XDG_CONFIG_HOME/herdr-app" "$XDG_STATE_HOME/dotfiles/herdr-app-keys."*(N)
+  mkdir -p "$XDG_CONFIG_HOME/herdr-app"
+  print -r -- '{"global": {"cmd-t": "tab.new", "cmd-alt-u": "app.mine"}, "terminal": {"cmd-c": "terminal.copy"}}' > "$(app_keys)"
+}
+# make_app_keys <hub> <json>
+make_app_keys() { mkdir -p "$1/herdr-app"; print -r -- "$2" > "$1/herdr-app/keys.json" }
+# app_key <section> <key>: the binding as compact JSON, or "null".
+app_key() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3]), separators=(",", ":")))' "$(app_keys)" "$1" "$2" }
+
+test_herdr_app_merges_keys_and_converges() {
+  local zubot="$HOME/a1/zubot" out
+  fresh_app_keys
+  make_app_keys "$zubot" '{"global": {"cmd-alt-c": {"command": "tab.new", "args": {"argv": ["claude"]}}}}'
+  out=$(hubs_sync --hubs "$zubot" --tool herdr-app 2>&1)
+  [[ "$(app_key global cmd-alt-c)" == '{"command":"tab.new","args":{"argv":["claude"]}}' ]] || fail "key not merged: $(<"$(app_keys)")"
+  [[ "$(app_key global cmd-t)" == '"tab.new"' && "$(app_key terminal cmd-c)" == '"terminal.copy"' ]] || fail "existing keys lost"
+  [[ "$out" == *"1 linked"* ]] || fail "merge not counted: $out"
+  out=$(hubs_sync --hubs "$zubot" --tool herdr-app 2>&1)
+  [[ -z "$out" ]] || fail "second sync should be silent: $out"
+  # A stale stamp still converges without rewriting.
+  rm -f "$XDG_STATE_HOME/dotfiles/herdr-app-keys.stamp"
+  out=$(hubs_sync --hubs "$zubot" --tool herdr-app 2>&1)
+  [[ -z "$out" ]] || fail "re-merge without stamp should be silent: $out"
+}
+
+test_herdr_app_removes_dropped_key_but_not_rebound_one() {
+  local zubot="$HOME/a2/zubot"
+  fresh_app_keys
+  make_app_keys "$zubot" '{"global": {"cmd-alt-c": "agent.next", "cmd-alt-x": "agent.prev"}}'
+  hubs_sync --hubs "$zubot" --tool herdr-app >/dev/null 2>&1
+  # The person rebinds one by hand; then the hub drops both.
+  python3 -I -c 'import json,sys; p=sys.argv[1]; k=json.load(open(p)); k["global"]["cmd-alt-x"]="app.theirs"; json.dump(k, open(p,"w"))' "$(app_keys)"
+  make_app_keys "$zubot" '{}'
+  hubs_sync --hubs "$zubot" --tool herdr-app >/dev/null 2>&1
+  [[ "$(app_key global cmd-alt-c)" == null ]] || fail "dropped hub key still bound"
+  [[ "$(app_key global cmd-alt-x)" == '"app.theirs"' ]] || fail "hand rebinding removed"
+}
+
+test_herdr_app_skips_key_the_person_uses_and_later_hub_wins() {
+  local zubot="$HOME/a3/zubot" azubot="$HOME/a3/azubot" out err
+  fresh_app_keys
+  make_app_keys "$zubot" '{"global": {"cmd-alt-u": "agent.next", "cmd-alt-c": "agent.next"}}'
+  make_app_keys "$azubot" '{"global": {"cmd-alt-c": "agent.prev"}}'
+  out=$(hubs_sync --hubs "$zubot,$azubot" --tool herdr-app 2>"$test_tmp/err"); err=$(<"$test_tmp/err")
+  [[ "$(app_key global cmd-alt-u)" == '"app.mine"' ]] || fail "replaced the person's own key"
+  [[ "$err" == *"cmd-alt-u is already bound"* ]] || fail "conflict not reported: $err"
+  [[ "$(app_key global cmd-alt-c)" == '"agent.prev"' ]] || fail "later hub did not win"
+  [[ "$out" == *"override herdr-app key 'global/cmd-alt-c'"* ]] || fail "override not printed: $out"
+}
+
+test_herdr_app_leaves_missing_or_invalid_file_and_other_tools() {
+  local zubot="$HOME/a4/zubot" before err
+  rm -rf "$XDG_CONFIG_HOME/herdr-app"; mkdir -p "$XDG_CONFIG_HOME/herdr-app"
+  make_app_keys "$zubot" '{"global": {"cmd-alt-c": "agent.next"}}'
+  hubs_sync --hubs "$zubot" --tool herdr-app >/dev/null 2>&1
+  [[ ! -e "$(app_keys)" ]] || fail "created keys.json before the app did"
+  print -r -- '{not json' > "$(app_keys)"; before=$(<"$(app_keys)")
+  err=$(hubs_sync --hubs "$zubot" --tool herdr-app 2>&1 >/dev/null)
+  [[ "$(<"$(app_keys)")" == "$before" ]] || fail "rewrote an invalid keys.json"
+  [[ "$err" == *"not valid JSON"* ]] || fail "invalid file not reported: $err"
+  fresh_app_keys; before=$(<"$(app_keys)")
+  hubs_sync --hubs "$zubot" --tool herdr >/dev/null 2>&1
+  [[ "$(<"$(app_keys)")" == "$before" ]] || fail "--tool herdr touched the app's keys"
+  hubs_sync --hubs "$zubot" --dry-run --tool herdr-app >/dev/null 2>&1
+  [[ "$(<"$(app_keys)")" == "$before" ]] || fail "--dry-run wrote keys.json"
+}
+
 for t in ${(ok)functions[(I)test_*]}; do
   $t || exit 1
 done
