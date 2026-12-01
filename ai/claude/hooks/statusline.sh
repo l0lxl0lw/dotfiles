@@ -2,8 +2,8 @@
 
 # Claude Code status line.
 #
-#   ~/dotfiles · dotfiles · main* · gh:personal · claude:work · Opus 5 · high
-#   ctx ▰▰▰▱▱▱▱▱▱▱ 34%  ·  5h ▰▰▰▰▱▱▱▱▱▱ 38% ↻3.1h  ·  wk ▰▰▱▱▱▱▱▱▱▱ 19% ↻4.2d
+#   zubot ⎇ feat/x ↑2 ↓1 · skills · gh:personal · Opus 5
+#   ctx ▰▰▰▱▱▱▱▱▱▱ 34%  ·  5h ▰▰▰▰▱▱▱▱▱▱ 38% ↻3.1h  ·  wk ▰▰▱▱▱▱▱▱▱▱ 19% ↻4.2d  ·  claude:work
 #
 # This USED to mirror the Codex CLI status line in ../../codex/config.toml.managed
 # item for item, so the two tools read identically. That constraint is now
@@ -22,7 +22,6 @@
 input=$(cat)
 
 model_name="Claude"
-effort=""
 pct_int=0
 
 if command -v jq &>/dev/null && [ -n "$input" ]; then
@@ -30,11 +29,6 @@ if command -v jq &>/dev/null && [ -n "$input" ]; then
   # "Opus 5 (1M context)" -> "Opus 5". The qualifier never changes mid-session,
   # so it is ink spent on the one thing that cannot tell you anything new.
   [ -n "$display_name" ] && model_name="${display_name%% (*}"
-
-  # Codex prints "gpt-5.5 medium" via model-with-reasoning; .effort.level is the
-  # equivalent here (low|medium|high|xhigh). Also on offer if ever wanted:
-  # .fast_mode, .thinking.enabled, .output_style.name, .cost.total_cost_usd.
-  effort=$(printf '%s' "$input" | jq -r '.effort.level // empty' 2>/dev/null)
 
   used=$(printf '%s' "$input" | jq -r '.context_window.used_percentage // empty' 2>/dev/null)
   if [ -n "$used" ] && [ "$used" != "null" ]; then
@@ -52,7 +46,7 @@ fi
 # Hue carries meaning here, so each one gets exactly one job:
 #
 #   green / gold / blue   where you are -- dir, repo, branch (following Codex)
-#   green..red scale      how heavy things are -- meters and effort
+#   green..red scale      how heavy things are -- the meters
 #   comment (dim)         separators, empty bar cells, reset countdowns
 #   bold, no hue          the model
 #
@@ -106,20 +100,6 @@ pct_color() {
   elif [ "$val" -ge 40 ]; then printf '\033[38;2;196;190;134m'  # yellow
   else                         printf '\033[38;2;126;176;137m'  # green
   fi
-}
-
-# Effort reuses the same scale rather than a second palette -- higher effort
-# burns quota faster, so it is the same "how hot is this" question the
-# percentages answer, and one source of truth keeps them from drifting apart.
-# The numbers are only a way to index pct_color; they are not percentages.
-effort_color() {
-  case "$1" in
-    low)       pct_color 0  ;;
-    medium)    pct_color 45 ;;
-    high)      pct_color 65 ;;
-    xhigh|max) pct_color 85 ;;
-    *)         printf '%s' "$comment" ;;
-  esac
 }
 
 # Slim bar. Args: used_pct, colour for the filled run.
@@ -205,21 +185,61 @@ meter() {
 }
 
 # Line 1: where you are.
+#
+# Inside a repo the path is mostly a repeat: a worktree under
+# ~/.herdr/worktrees/<repo>/<branch> spells out the repo and branch that follow
+# it. So the path is dropped at the repo root and shown relative to the root in
+# a subfolder; the repo name and branch carry the location. Outside a repo the
+# full path is still the only thing that says where you are.
 dir_path=${PWD/#$HOME/\~}
 
 repo_link=""
 git_info=""
-if git rev-parse --git-dir &>/dev/null 2>&1; then
+if toplevel=$(git rev-parse --show-toplevel 2>/dev/null); then
+  # Name the repo after its main checkout, not the worktree folder, so every
+  # worktree of zubot reads "zubot". The common dir is <main checkout>/.git.
+  common_dir=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+  git_dir=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+  repo_name=$(basename "$(dirname "$common_dir")")
+
+  # A linked worktree has its own git dir apart from the shared one. Mark it
+  # with a glyph between repo and branch rather than showing where it lives.
+  repo_branch_sep=$sep
+  [ -n "$common_dir" ] && [ "$git_dir" != "$common_dir" ] && repo_branch_sep=" ${comment}⎇${reset} "
+
+  rel=${PWD#"$(cd "$toplevel" && pwd -P)"}
+  [ "$rel" = "$PWD" ] && rel=${PWD#"$toplevel"}
+  dir_path=""
+  [ -n "$rel" ] && dir_path="${rel#/}"
+
   branch=$(git branch --show-current 2>/dev/null)
   if [ -n "$branch" ]; then
     dirty=""
     [ -n "$(git status --porcelain 2>/dev/null)" ] && dirty="*"
     git_info="${loc_blue}${branch}${dirty}${reset}"
+
+    # Distance from the local default branch, for knowing what a merge back
+    # will carry (ahead) and whether to sync first (behind). Local, not
+    # origin's: worktrees merge back into the local main. Hidden on the
+    # default branch itself and when both counts are zero.
+    default_branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)
+    default_branch=${default_branch#origin/}
+    [ -z "$default_branch" ] && default_branch=main
+    if [ "$branch" != "$default_branch" ] && git rev-parse --verify --quiet "refs/heads/$default_branch" >/dev/null; then
+      set -- $(git rev-list --left-right --count "$default_branch...HEAD" 2>/dev/null)
+      drift=""
+      [ "${2:-0}" -gt 0 ] && drift="↑$2"
+      [ "${1:-0}" -gt 0 ] && drift="${drift:+$drift }↓$1"
+      [ -n "$drift" ] && git_info="${git_info} ${comment}${drift}${reset}"
+    fi
   fi
   remote_url=$(git remote get-url origin 2>/dev/null)
   if [ -n "$remote_url" ]; then
     remote_url=$(echo "$remote_url" | sed 's|git@github.com:|https://github.com/|; s|\.git$||')
-    repo_link="\033]8;;${remote_url}\a${loc_gold}$(basename "$remote_url")${reset}\033]8;;\a"
+    repo_name=$(basename "$remote_url")
+    repo_link="\033]8;;${remote_url}\a${loc_gold}${repo_name}${reset}\033]8;;\a"
+  elif [ -n "$repo_name" ]; then
+    repo_link="${loc_gold}${repo_name}${reset}"
   fi
 fi
 
@@ -288,22 +308,21 @@ else
 fi
 [ -n "$claude_account" ] && claude_account="\033[38;2;189;147;249mclaude:${claude_account}${reset}"
 
-line1="${loc_green}${dir_path}${reset}"
-[ -n "$repo_link" ] && line1="${line1}${sep}${repo_link}"
-[ -n "$git_info" ]  && line1="${line1}${sep}${git_info}"
-[ -n "$gh_profile" ] && line1="${line1}${sep}${gh_profile}"
-[ -n "$claude_account" ] && line1="${line1}${sep}${claude_account}"
-
-# Codex renders these as one item, "gpt-5.5 medium", because model-with-reasoning
-# is a single id and it has no choice. Here they are two, on the same separator
-# as everything else on line 1: they are two independent facts (one you picked,
-# one you can change mid-session), and joining them with a bare space made the
-# effort read as a suffix of the model name. Effort is still coloured on the
-# severity scale so the line's one colour language covers everything that varies.
-line1="${line1}${sep}${bold}${model_name}${reset}"
-if [ -n "$effort" ] && [ "$effort" != "null" ]; then
-  line1="${line1}${sep}$(effort_color "$effort")${effort}${reset}"
+# Repo and branch lead; the subfolder (if any) follows them, since it is only
+# meaningful once you know which repo it is in.
+line1=""
+if [ -n "$repo_link" ]; then
+  line1="${repo_link}"
+  [ -n "$git_info" ] && line1="${line1}${repo_branch_sep}${git_info}"
+  [ -n "$dir_path" ] && line1="${line1}${sep}${loc_green}${dir_path}${reset}"
+else
+  line1="${loc_green}${dir_path}${reset}"
+  [ -n "$git_info" ] && line1="${line1}${sep}${git_info}"
 fi
+[ -n "$gh_profile" ] && line1="${line1}${sep}${gh_profile}"
+
+# Effort is not repeated here: Claude Code already shows it above the prompt.
+line1="${line1}${sep}${bold}${model_name}${reset}"
 
 # Line 2: how much is left. Context first -- it is the one that moves fastest and
 # the only one you can actually act on inside a single session.
@@ -318,5 +337,7 @@ fi
 if item=$(meter "wk" "$seven_day" "$seven_day_resets"); then
   line2="${line2}${sep2}${item}"
 fi
+# The Claude login sits with the meters because they are its quotas.
+[ -n "$claude_account" ] && line2="${line2}${sep2}${claude_account}"
 
 printf '%b\n%b\n' "$line1" "$line2"
