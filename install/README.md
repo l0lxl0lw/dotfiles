@@ -50,6 +50,11 @@ The adapter uses existing sync functions as the single catalog source of truth;
 it does not duplicate lists of skills/agents/commands. Config-specific merges
 must validate before swapping files and return a failure or skipped result.
 
+`agent-plugins` is the model for a component driven by a tracked list: the module
+reads `ai/agent-plugins.list` through the same zsh parser the launch wrappers use
+(`install/ai-sync.zsh agent-plugins --entries`), so the installer and the
+launch-time check cannot disagree about the list.
+
 ## New-module acceptance
 
 Add an isolated-home test to `tests/install_test.py`: missing executable and

@@ -40,6 +40,7 @@ Python and Node are not needed to start the wizard. Linux is not supported by it
 | `orca` | Lets Orca install its hooks and bundled skills for the agents it detects |
 | `grok` | Configures an existing Grok CLI, respecting `GROK_HOME`; missing CLI is reported for manual installation because no verified package is registered |
 | `private-config` | Optionally clones a user-supplied private Git URL into `~/dotfiles-private` |
+| `agent-plugins` | Clones each plugin in `ai/agent-plugins.list` to `~/personal/repos/<name>` and registers it with Claude Code and Codex; see [Agent plugins](#agent-plugins) |
 
 Homebrew is offered only when a missing selected dependency needs it. Existing
 executables are reused. Declining a dependency skips the component. Ordinary
@@ -79,7 +80,8 @@ Plugins and Orca's bundled skills are managed by those tools.
 The `claude()` and `codex()` shell wrappers only keep tracked settings in step:
 the Claude status line (`ai/claude/hooks`, pointed at from `settings.json`) and
 the Codex settings block (`ai/codex/config.toml.managed`). `codex()` also exposes
-the current repository's `.claude/skills` to Codex for that session. Grok keeps
+the current repository's `.claude/skills` to Codex for that session. Both also
+re-register missing [agent plugins](#agent-plugins). Grok keeps
 its own sync and SessionStart hook. Synchronization preserves foreign files; use
 the installer to review collisions.
 
@@ -87,6 +89,35 @@ Declining an AI component disables its automatic catalog sync using a small mark
 under `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/disabled-sync/`. A successful
 `--only TOOL` setup reenables it. Components excluded by `--only` are unchanged.
 Existing linked resources remain installed; skipping is not an uninstall.
+
+## Agent plugins
+
+External Claude Code and Codex plugins are listed in
+[ai/agent-plugins.list](ai/agent-plugins.list), one per line: a name, the Git
+URL, the `plugin@marketplace` id, the agents (`claude`, `codex` or both) and an
+optional ref. Each one lives in its own clone at `~/personal/repos/<name>`, which
+both agents register as a local marketplace, so the clone has to stay there.
+Adding a plugin is one line; run `./deploy.sh --only agent-plugins` afterwards.
+
+`./deploy.sh --only agent-plugins` clones missing plugins, checks out a pinned
+ref (a tag, branch or full commit SHA, left detached), and registers each plugin
+with every listed agent that is installed (CLI on `PATH` and its config directory
+present), asking before it changes `~/.claude/settings.json` or
+`$CODEX_HOME/config.toml`. A rerun with everything registered changes nothing.
+`--update` pulls unpinned clones and re-fetches pinned refs.
+
+The `claude` and `codex` wrappers check on every launch, by reading those two
+files, that each listed plugin is still registered. One that went missing, after
+a wiped `~/.claude` or `~/.codex`, is registered again with one line of output;
+a plugin with no clone yet produces one hint line pointing at `deploy.sh`. The
+check never stops the launch. A plugin you disabled in the agent stays disabled.
+Declining the `agent-plugins` component turns the launch check off.
+
+Both agents copy a plugin into their own cache when it is installed, at whatever
+commit the clone has checked out. Moving the clone to a new ref or pulling it
+does not update an installed plugin; reinstall it in each agent. Codex will not run
+a plugin's hooks until they are reviewed; approve them through `/hooks` in a
+fresh session, and again when a plugin's hooks change.
 
 ## GitHub profiles
 
@@ -143,6 +174,7 @@ Review the summary, fix a failed component, and rerun with `--only`.
 | `zsh/` | Shell startup, functions, aliases and optional completions |
 | `vim/`, `tmux/`, `emacs/` | Editor/multiplexer settings |
 | `ai/claude/hooks/`, `ai/codex/config.toml.managed` | Status line and the Codex settings block the wrappers apply |
+| `ai/agent-plugins.list` | External agent plugins the `agent-plugins` component and the launch wrappers keep registered |
 | `ai/grok/` | Grok resources (Grok support is slated for removal) |
 
 To add an application, add `install/modules/<name>.sh` implementing
@@ -159,6 +191,7 @@ The `private-config` component clones an optional private repository to
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p '*test.py' -v
 zsh zsh/tests/codex_repo_skills_test.zsh
 zsh zsh/tests/wrappers_test.zsh
+zsh zsh/tests/agent_plugins_test.zsh
 ```
 
 Installer tests use temporary homes, paths containing spaces and stubbed package

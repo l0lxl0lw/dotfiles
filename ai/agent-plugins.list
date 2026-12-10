@@ -1,0 +1,12 @@
+# External agent plugins, each served from its own clone at
+# ~/personal/repos/<name>. deploy.sh --only agent-plugins clones and registers
+# them; the claude() and codex() wrappers re-register any that go missing.
+# See zsh/agent-plugins.zsh. One plugin per line, whitespace-separated:
+#
+#   name   git URL   plugin@marketplace   agents (claude,codex)   ref (- = default branch)
+#
+# A ref (tag, branch or full commit SHA) is checked out detached by deploy.sh;
+# each agent installs whatever commit the clone is at. After changing a ref or
+# updating a clone, reinstall the plugin in each agent to pick it up.
+TokenEconomizer  https://github.com/microsoft/TokenEconomizer.git      tokeneconomizer@tokeneconomizer  claude,codex  -
+diagram-design   https://github.com/cathrynlavery/diagram-design.git  diagram-design@diagram-design    claude,codex  -

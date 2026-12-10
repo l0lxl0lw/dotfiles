@@ -6,6 +6,7 @@ case "$1" in
   claude) claude_merge_config || exit $?;;
   codex) codex_merge_config || exit $?;;
   grok) grok_merge_config || exit $?;;
+  agent-plugins) shift; agent_plugins_sync "$@"; exit $?;;
   *) echo "ai-sync: unknown tool $1" >&2; exit 1;;
 esac
 (( _AGENTCFG_SKIPPED == 0 )) || exit 2

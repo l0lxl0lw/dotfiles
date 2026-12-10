@@ -290,5 +290,111 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(proc.stdout + proc.stderr, "", "second sync should converge silently")
 
 
+    def plugin_stubs(self, ref="-"):
+        """Two local git "remotes" listed in a test plugin list, plus claude/codex CLIs that record plugins the way the real ones do."""
+        log = self.home / "plugins.log"
+        # The list is whitespace-separated, so the remotes live outside the spaced test home.
+        remotes = Path(tempfile.mkdtemp(prefix="dotfiles-remotes.")).resolve()
+        self.addCleanup(shutil.rmtree, remotes, ignore_errors=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        lines = []
+        for name, agents in (("alpha", "claude,codex"), ("beta", "claude")):
+            src = remotes / name
+            (src / ".claude-plugin").mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+            for version in ("v1", "v2"):
+                (src / "VERSION").write_text(version)
+                subprocess.run([*git, "-C", str(src), "add", "-A"], check=True)
+                subprocess.run([*git, "-C", str(src), "commit", "-qm", version], check=True)
+                subprocess.run([*git, "-C", str(src), "tag", version], check=True)
+            lines.append(f"{name} file://{src} {name}@{name}-market {agents} {ref if name == 'alpha' else '-'}")
+        plugins = self.home / "plugins.list"
+        plugins.write_text("# test list\n" + "\n".join(lines) + "\n")
+        self.env["AGENT_PLUGINS_FILE"] = str(plugins)
+        self.stub("claude", f'echo "claude $*" >> "{log}"; s="$HOME/.claude/settings.json"; [[ -f "$s" ]] || echo "{{}}" > "$s"; '
+                            'case "$1 $2 $3" in '
+                            '"plugin marketplace add") jq --arg m "${4##*/}-market" --arg p "$4" \'.extraKnownMarketplaces[$m] = {source: {source: "directory", path: $p}}\' "$s" > "$s.t" && mv "$s.t" "$s";; '
+                            '"plugin install "*) jq --arg id "$3" \'.enabledPlugins[$id] = true\' "$s" > "$s.t" && mv "$s.t" "$s";; '
+                            'esac')
+        self.stub("codex", f'echo "codex $*" >> "{log}"; c="${{CODEX_HOME:-$HOME/.codex}}/config.toml"; '
+                           'case "$1 $2 $3" in '
+                           '"plugin marketplace add") printf \'[marketplaces.%s-market]\\nsource = "%s"\\n\' "${4##*/}" "$4" >> "$c";; '
+                           '"plugin add "*) printf \'[plugins."%s"]\\nenabled = true\\n\' "$3" >> "$c";; '
+                           'esac')
+        (self.home / ".claude").mkdir()
+        (self.home / ".codex").mkdir()
+        (self.home / ".claude/settings.json").write_text('{"env": {"KEEP": "value"}}')
+        (self.home / ".codex/config.toml").write_text('model = "keep"\n')
+        return log
+
+    def test_agent_plugins_clone_register_and_rerun_quietly(self):
+        log = self.plugin_stubs()
+        proc = self.deploy("--only", "agent-plugins", answers="y\nb\nb\n")
+        repos = self.home / "personal/repos"
+        self.assertEqual((repos / "alpha/VERSION").read_text(), "v2")
+        settings = json.loads((self.home / ".claude/settings.json").read_text())
+        self.assertEqual(settings["env"], {"KEEP": "value"})
+        self.assertEqual(settings["extraKnownMarketplaces"]["alpha-market"]["source"]["path"], str(repos / "alpha"))
+        self.assertEqual(settings["enabledPlugins"], {"alpha@alpha-market": True, "beta@beta-market": True})
+        config = (self.home / ".codex/config.toml").read_text()
+        self.assertIn('model = "keep"', config)
+        self.assertIn('[plugins."alpha@alpha-market"]', config)
+        self.assertNotIn("beta", config, "beta is listed for Claude only")
+        self.assertIn("approve any plugin hooks once through /hooks", proc.stdout)
+        self.assertIn("agent-plugins: completed", proc.stdout)
+        self.assertEqual(len(list(self.manifests()[0].parent.glob("item.*"))), 2, "both settings files backed up")
+        calls = log.read_text()
+        proc = self.deploy("--only", "agent-plugins", answers="y\n")
+        self.assertIn("already registered", proc.stdout)
+        self.assertEqual(log.read_text(), calls, "rerun must not call the plugin CLIs")
+
+    def test_agent_plugins_pinned_ref_checked_out_and_kept(self):
+        self.plugin_stubs(ref="v1")
+        proc = self.deploy("--only", "agent-plugins", answers="y\nb\nb\n")
+        clone = self.home / "personal/repos/alpha"
+        self.assertEqual((clone / "VERSION").read_text(), "v1", proc.stdout + proc.stderr)
+        head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
+        proc = self.deploy("--update", "--only", "agent-plugins", answers="y\nb\n")
+        self.assertNotIn("checkout --detach", proc.stdout, "already at the pinned commit")
+        self.assertEqual((clone / "VERSION").read_text(), "v1")
+        self.assertEqual(subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout, head)
+        self.assertIn("agent-plugins: completed", proc.stdout)
+
+    def test_agent_plugins_skip_missing_agent_and_honor_skip(self):
+        log = self.plugin_stubs()
+        (self.bin / "claude").unlink()
+        proc = self.deploy("--only", "agent-plugins", answers="y\ns\n")
+        self.assertIn("agent-plugins: skipped / action needed", proc.stdout)
+        self.assertFalse(log.exists() and "claude" in log.read_text())
+        self.assertNotIn("plugins.", (self.home / ".codex/config.toml").read_text())
+
+    def test_agent_plugins_dry_run_writes_nothing(self):
+        log = self.plugin_stubs(ref="v1")
+        proc = self.deploy("--dry-run", "--only", "agent-plugins")
+        self.assertIn("Would clone", proc.stdout)
+        self.assertIn("Would check out v1", proc.stdout)
+        self.assertIn("would register alpha@alpha-market (marketplace plugin) with claude", proc.stdout)
+        self.assertIn("would register alpha@alpha-market (marketplace plugin) with codex", proc.stdout)
+        self.assertFalse((self.home / "personal").exists())
+        self.assertFalse(log.exists())
+        self.assertEqual((self.home / ".codex/config.toml").read_text(), 'model = "keep"\n')
+
+    def test_agent_plugins_declined_disables_launch_check(self):
+        log = self.plugin_stubs()
+        self.deploy("--only", "agent-plugins", answers="n\n")
+        self.assertTrue((self.home / ".local/state/dotfiles/disabled-sync/agent-plugins").exists())
+        proc = subprocess.run(["/bin/zsh", "-f", "-c", 'source "$HOME/dotfiles/zsh/functions.zsh"; agent_plugins_sync'], env=self.env, text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout + proc.stderr, "")
+        self.assertFalse(log.exists())
+
+    def test_tracked_plugin_list_parses(self):
+        proc = subprocess.run(["/bin/zsh", "-f", "-c", 'source "$HOME/dotfiles/zsh/functions.zsh"; agent_plugins_sync --entries'], env=self.env, text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rows = [line.split("\t") for line in proc.stdout.splitlines()]
+        self.assertEqual([r[0] for r in rows], ["TokenEconomizer", "diagram-design"])
+        self.assertEqual([r[2] for r in rows], ["tokeneconomizer@tokeneconomizer", "diagram-design@diagram-design"])
+        self.assertEqual({r[3] for r in rows}, {"claude,codex"})
+
 if __name__ == "__main__":
     unittest.main()

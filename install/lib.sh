@@ -235,14 +235,14 @@ doctor() {
   fi
 }
 usage() {
-  say 'Usage: ./deploy.sh [--only zsh,vim,tmux,emacs,claude,codex,opencode,orca,grok,private-config] [--dry-run] [--update]'
+  say 'Usage: ./deploy.sh [--only zsh,vim,tmux,emacs,claude,codex,opencode,orca,grok,private-config,agent-plugins] [--dry-run] [--update]'
   say '       ./deploy.sh --doctor | --restore BACKUP_ID | --help'
   say 'All install/overwrite choices are interactive. Dry-run and doctor make no changes.'
 }
 sync_selection() {
   # Remember declined AI integrations so shell wrappers cannot enable them later.
   local id="$1" enabled="$2" dir="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/disabled-sync"
-  case "$id" in claude|codex|opencode|grok) ;; *) return 0;; esac
+  case "$id" in claude|codex|opencode|grok|agent-plugins) ;; *) return 0;; esac
   (( DRY_RUN )) && return 0
   if [[ "$enabled" == yes ]]; then
     if [[ -f "$dir/$id" ]]; then rm -f "$dir/$id"; fi

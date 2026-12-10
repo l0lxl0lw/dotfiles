@@ -488,11 +488,13 @@ codex_merge_config() {
   _agentcfg_report codex_merge_config
 }
 
-# Apply the Codex settings block, expose this repository's Claude skills only
-# while the process is alive, then hand off to the real binary.
+# Apply the Codex settings block, re-register any listed agent plugin that
+# went missing (zsh/agent-plugins.zsh), expose this repository's Claude skills
+# only while the process is alive, then hand off to the real binary.
 codex() {
   if ! _agentcfg_enabled codex; then command codex "$@"; return $?; fi
   codex_merge_config || return
+  agent_plugins_sync --tool codex
 
   local stage="" exit_code=1
   stage=$(_codex_stage_repo_claude_skills) || return
@@ -508,11 +510,13 @@ codex() {
   return $exit_code
 }
 
-# Keep the status line in step, then hand off to the real binary. Claude reads
-# a repository's own .claude/ natively, so nothing is staged.
+# Keep the status line in step, re-register any listed agent plugin that went
+# missing, then hand off to the real binary. Claude reads a repository's own
+# .claude/ natively, so nothing is staged.
 claude() {
   if ! _agentcfg_enabled claude; then command claude "$@"; return $?; fi
   claude_merge_config || return
+  agent_plugins_sync --tool claude
   command claude "$@"
 }
 
@@ -601,3 +605,7 @@ grok() {
   grok_merge_config
   command grok "$@"
 }
+
+# agent-plugins.zsh defines agent_plugins_sync, which the wrappers above call;
+# load it when this file is sourced on its own (tests, install/ai-sync.zsh).
+(( $+functions[agent_plugins_sync] )) || source "${${(%):-%x}:A:h}/agent-plugins.zsh"

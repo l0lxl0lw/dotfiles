@@ -9,6 +9,8 @@ trap 'command rm -rf -- "$test_tmp"' EXIT
 mkdir -p "$test_tmp/home"
 export HOME="$test_tmp/home" XDG_CONFIG_HOME="$test_tmp/home/.config" XDG_STATE_HOME="$test_tmp/home/.local/state"
 unset HUBS_FILE
+# The wrapper also registers listed agent plugins; give it an empty list.
+export AGENT_PLUGINS_FILE="$test_tmp/no-agent-plugins"
 
 # functions.zsh registers completions when sourced interactively.
 compdef() { :; }
