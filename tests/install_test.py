@@ -17,7 +17,7 @@ class InstallTest(unittest.TestCase):
         self.home = Path(self.tmp.name).resolve()
         self.repo = self.home / "dotfiles"
         self.repo.mkdir()
-        for name in ("install", "zsh", "vim", "tmux", "emacs", "agents"):
+        for name in ("install", "zsh", "vim", "tmux", "emacs"):
             shutil.copytree(ROOT / name, self.repo / name)
         shutil.copy2(ROOT / "deploy.sh", self.repo / "deploy.sh")
         # Read-only fixture sources; integrations only link to them.
@@ -52,23 +52,6 @@ class InstallTest(unittest.TestCase):
 
     def manifests(self):
         return list((self.home / ".local/state/dotfiles/backups").glob("*/manifest.tsv"))
-
-    def make_hub(self, name, skill="hub-skill", agent="hub-agent", persona="Persona."):
-        """A hub under $HOME/<name> with one skill, one rendered agent and a persona, listed in the hubs file."""
-        hub = self.home / name
-        (hub / "skills" / skill).mkdir(parents=True)
-        (hub / "skills" / skill / "SKILL.md").write_text(f"---\nname: {skill}\ndescription: {skill}\n---\n")
-        (hub / "agents/src").mkdir(parents=True)
-        (hub / "agents/src" / f"{agent}.md").write_text(f"---\nname: {agent}\ndescription: {agent}\ntier: fast\naccess: research\n---\n\nBody.\n")
-        (hub / "tiers.json").write_text('{"codex": {"fast": {"model": "gpt-6-luna"}}}')
-        (hub / "persona").mkdir()
-        (hub / "persona/global.md").write_text(persona + "\n")
-        subprocess.run([sys.executable, "-B", str(self.repo / "agents/render.py"), "--hub", str(hub)], check=True, capture_output=True)
-        hubs = self.home / ".config/dotfiles/hubs"
-        hubs.parent.mkdir(parents=True, exist_ok=True)
-        with hubs.open("a") as f:
-            f.write(str(hub) + "\n")
-        return hub
 
     def orca_stub(self, log):
         self.env["ORCA_CLI_COMMAND"] = str(self.bin / "orca")
@@ -181,7 +164,7 @@ class InstallTest(unittest.TestCase):
         self.deploy("--only", "codex", answers="y\nn\n")
         cfg = self.home / "account home/config.toml"
         self.assertIn("# >>> dotfiles managed >>>", cfg.read_text())
-        self.assertFalse((cfg.parent / "AGENTS.md").exists(), "no hub, so no generated AGENTS.md")
+        self.assertFalse((cfg.parent / "AGENTS.md").exists(), "no global AGENTS.md is generated")
         self.assertFalse((self.home / ".codex").exists())
         before = cfg.stat().st_mtime_ns
         self.deploy("--only", "codex", answers="y\n")
@@ -198,7 +181,6 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((self.home / ".codex/skills").exists())
         self.deploy("--only", "codex", answers="y\nn\n")
         self.assertFalse(marker.exists())
-        # No hubs file: nothing is linked, but the tool-specific extras still run.
         self.assertIn("# >>> dotfiles managed >>>", (self.home / ".codex/config.toml").read_text())
 
     def test_invalid_codex_candidate_preserves_original(self):
@@ -211,100 +193,59 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(cfg.read_text(), '[tui]\nstatus_line = ["model-name"]\n')
         self.assertEqual(len(self.manifests()), 1)
 
-    def test_ai_foreign_skill_collision_skip(self):
+    def test_existing_instruction_files_left_alone(self):
         self.stub("codex", "exit 0")
         dst = self.home / ".codex/AGENTS.md"
         dst.parent.mkdir()
         dst.write_text("my rules")
-        proc = self.deploy("--only", "codex", answers="y\ns\nn\n")
+        proc = self.deploy("--only", "codex", answers="y\nn\n")
         self.assertEqual(dst.read_text(), "my rules")
-        self.assertIn("action needed", proc.stdout)
+        self.assertNotIn("action needed", proc.stdout)
 
-    def test_hub_skills_agents_and_persona_linked_and_pruned(self):
-        hub = self.make_hub("zubot", skill="hub-skill", agent="hub-agent", persona="Be warm.")
+    def test_no_global_skills_agents_or_instructions(self):
         (self.home / ".codex").mkdir()
         (self.home / ".claude/skills").mkdir(parents=True)
-        stale = self.home / ".claude/skills/deleted-skill"
-        stale.symlink_to(self.home / "dotfiles-private/.claude/skills/deleted-skill")
-
+        stale = self.home / ".claude/skills/retired"
+        stale.symlink_to(self.home / "personal/zubot/skills/retired")
         sync = 'source "$HOME/dotfiles/zsh/functions.zsh"; claude_merge_config && codex_merge_config'
-        for _ in range(2):
-            proc = subprocess.run(["/bin/zsh", "-f", "-c", sync], env=self.env, text=True, capture_output=True)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-        self.assertEqual(os.readlink(self.home / ".claude/skills/hub-skill"), str(hub / "skills/hub-skill"))
-        self.assertEqual(os.readlink(self.home / ".codex/skills/hub-skill"), str(hub / "skills/hub-skill"))
-        self.assertEqual(os.readlink(self.home / ".claude/agents/hub-agent.md"), str(hub / ".claude/agents/hub-agent.md"))
-        self.assertTrue((self.home / ".codex/agents/hub-agent.toml").is_file())
-        self.assertIn("## zubot\n\nBe warm.", (self.home / ".claude/CLAUDE.md").read_text())
-        self.assertIn("Be warm.", (self.home / ".codex/AGENTS.md").read_text())
-        self.assertFalse(stale.is_symlink())
-        self.assertEqual(proc.stdout, "", "second sync should converge silently")
-
-        (self.home / ".config/dotfiles/hubs").write_text("")
         proc = subprocess.run(["/bin/zsh", "-f", "-c", sync], env=self.env, text=True, capture_output=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertFalse((self.home / ".claude/skills/hub-skill").is_symlink())
-        self.assertFalse((self.home / ".codex/agents/hub-agent.toml").exists())
-        self.assertNotIn("Be warm.", (self.home / ".claude/CLAUDE.md").read_text())
+        for path in (".claude/agents", ".claude/CLAUDE.md", ".codex/skills", ".codex/agents", ".codex/AGENTS.md"):
+            self.assertFalse((self.home / path).exists(), path)
+        self.assertTrue(stale.is_symlink(), "skill links are not managed any more")
 
-    def test_hubs_module_runs_hubs_sync_and_orca(self):
-        hub = self.make_hub("zubot")
+    def test_orca_module_installs_hooks_and_skills(self):
         log = self.home / "orca.log"
         self.orca_stub(log)
-        (self.home / ".claude").mkdir()
-        (self.home / ".codex").mkdir()
-        proc = self.deploy("--only", "hubs", answers="y\n")
-        self.assertEqual(os.readlink(self.home / ".claude/skills/hub-skill"), str(hub / "skills/hub-skill"))
-        self.assertTrue((self.home / ".codex/agents/hub-agent.toml").is_file())
+        proc = self.deploy("--only", "orca", answers="y\n")
         calls = log.read_text().splitlines()
         self.assertIn("skills install --all", calls)
         self.assertIn("agent hooks on", calls)
-        self.assertIn("hubs: completed", proc.stdout)
+        self.assertIn("orca: completed", proc.stdout)
 
-    def test_hubs_module_without_orca_is_quiet(self):
-        self.make_hub("zubot")
-        (self.home / ".claude").mkdir()
-        proc = self.deploy("--only", "hubs", answers="y\n")
-        self.assertNotIn("orca", proc.stdout.lower())
-        self.assertIn("hubs: completed", proc.stdout)
+    def test_orca_module_without_orca_is_quiet(self):
+        proc = self.deploy("--only", "orca", answers="y\n")
+        self.assertNotIn("failed", proc.stdout.lower())
+        self.assertIn("orca: completed", proc.stdout)
 
-    def test_hubs_module_reports_orca_failure_without_aborting(self):
-        self.make_hub("zubot")
+    def test_orca_module_reports_failure_without_aborting(self):
         self.stub("orca", 'echo "boom" >&2; exit 1')
         self.env["ORCA_CLI_COMMAND"] = str(self.bin / "orca")
-        (self.home / ".claude").mkdir()
-        proc = self.deploy("--only", "hubs", answers="y\n")
-        self.assertIn("hubs: completed", proc.stdout)
-        self.assertIn("orca", proc.stdout.lower())
+        proc = self.deploy("--only", "orca", answers="y\n")
+        self.assertIn("orca: completed", proc.stdout)
+        self.assertIn("orca skills install failed", proc.stdout)
 
-    def test_opencode_module_offers_brew_and_syncs(self):
-        self.make_hub("zubot")
+    def test_opencode_module_offers_brew_without_syncing(self):
         self.stub("brew", 'echo "brew $*"; if [[ "$1" == install ]]; then printf "exit 0" > "$HOME/bin/opencode"; chmod +x "$HOME/bin/opencode"; fi')
         proc = self.deploy("--only", "opencode", answers="y\ny\n")
         self.assertIn("brew install --formula opencode", proc.stdout)
-        self.assertTrue((self.home / ".config/opencode/skills/hub-skill").is_symlink())
-        self.assertTrue((self.home / ".config/opencode/agents/hub-agent.md").is_file())
-        self.assertIn("Persona.", (self.home / ".config/opencode/AGENTS.md").read_text())
+        self.assertFalse((self.home / ".config/opencode/skills").exists())
+        self.assertFalse((self.home / ".config/opencode/AGENTS.md").exists())
 
-    def test_doctor_lists_each_hub_state_and_render_drift(self):
-        hub = self.make_hub("zubot")
-        with (self.home / ".config/dotfiles/hubs").open("a") as f:
-            f.write(str(self.home / "absent") + "\n")
-        (hub / "agents/src/hub-agent.md").write_text("---\nname: hub-agent\ndescription: changed\ntier: fast\naccess: research\n---\n\nBody.\n")
-        log = self.home / "orca.log"
-        self.orca_stub(log)
+    def test_doctor_reports_orca_hooks(self):
+        self.orca_stub(self.home / "orca.log")
         proc = self.deploy("--doctor")
-        self.assertIn(f"{self.home / 'absent'}: missing", proc.stdout)
-        self.assertIn(f"{hub}: render drift", proc.stdout)
-        self.assertNotIn(f"{hub}: ok", proc.stdout)
         self.assertIn("opencode: installed", proc.stdout)
-
-    def test_doctor_reports_no_drift_when_rendered(self):
-        hub = self.make_hub("zubot")
-        proc = self.deploy("--doctor")
-        self.assertNotIn("render drift", proc.stdout)
-        self.assertIn(f"{hub}: ok", proc.stdout)
 
     def test_claude_initial_settings_and_existing_settings_merge(self):
         self.stub("claude", "exit 0")

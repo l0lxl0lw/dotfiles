@@ -34,10 +34,10 @@ Python and Node are not needed to start the wizard. Linux is not supported by it
 | `vim` | Links `.vimrc`; uses built-in features, without unused Pathogen downloads |
 | `tmux` | Offers tmux; links config and installs TPM, sensible and yank |
 | `emacs` | Offers Emacs and Spacemacs; copies a writable starter `.spacemacs`; first launch downloads Spacemacs packages |
-| `claude` | Offers Homebrew `claude-code` and jq; initializes status-line settings and links the active hubs into `~/.claude` |
-| `codex` | Offers Homebrew `codex`; initializes managed settings and links the active hubs into `~/.codex`; respects `CODEX_HOME` |
-| `opencode` | Offers Homebrew `opencode`; links the active hubs into `~/.config/opencode` |
-| `hubs` | Links every active hub into every installed tool at once, then lets Orca install its hooks and bundled skills for the agents it detects |
+| `claude` | Offers Homebrew `claude-code` and jq; initializes status-line settings |
+| `codex` | Offers Homebrew `codex`; initializes managed settings; respects `CODEX_HOME` |
+| `opencode` | Offers Homebrew `opencode` |
+| `orca` | Lets Orca install its hooks and bundled skills for the agents it detects |
 | `grok` | Configures an existing Grok CLI, respecting `GROK_HOME`; missing CLI is reported for manual installation because no verified package is registered |
 | `private-config` | Optionally clones a user-supplied private Git URL into `~/dotfiles-private` |
 
@@ -52,7 +52,7 @@ review/trust through `/hooks` in a fresh session.
 ## Select, inspect, update
 
 ```sh
-./deploy.sh --only claude,codex,opencode,hubs
+./deploy.sh --only claude,codex,opencode,orca
 ./deploy.sh --dry-run              # no downloads, writes, or prompts
 ./deploy.sh --doctor               # read-only executable/link inventory
 git pull --ff-only                 # explicit repository update; resolve local conflicts yourself
@@ -66,72 +66,22 @@ Non-Homebrew application installations keep their native update mechanism.
 Private repositories and dotfiles itself are not pulled by this command.
 
 Shell startup performs **no downloads, application installation, repository pulls,
-or AI synchronization**. It loads tracked `zsh/*.zsh` and then `zsh/*.zsh` from each
-active hub (see [Hubs](#hubs)). Missing autosuggestions and AWS completion are safe.
+or AI synchronization**. It loads tracked `zsh/*.zsh`. Missing autosuggestions and
+AWS completion are safe.
 
-Claude Code, Codex and OpenCode synchronize the active hubs when launched through
-their shell wrappers; `hubs_sync` can also be run directly. Grok keeps its own
-sync and SessionStart hook. Synchronization preserves foreign files; use the
-installer to review collisions.
+## Skills and context live with each project
 
-## Hubs
+This repository installs no global skills, agents or instructions. A session gets
+the skills and context of the repository it starts in (`.claude/skills`,
+`CLAUDE.md`, `AGENTS.md`); each bot keeps its own in its repo under `~/workspace`.
+Plugins and Orca's bundled skills are managed by those tools.
 
-AI content does not live in this repository. It lives in *hubs*: repositories
-that follow one layout and are listed, per machine, in
-`${XDG_CONFIG_HOME:-~/.config}/dotfiles/hubs`, one path per line, `~` allowed,
-`#` comments ignored. A work machine lists a personal hub and a work hub; a
-personal machine lists one:
-
-```
-~/personal/zubot
-~/work/azubot
-```
-
-A hub provides:
-
-```
-<hub>/
-  AGENTS.md, CLAUDE.md     entry points when a session starts inside the hub
-  persona/global.md        what every tool should know about this hub everywhere
-  skills/<name>/           the skills (not .agents/skills or .claude/skills, which
-                           tools also load as project skills and would list twice)
-  agents/src/<name>.md     one worker definition (name, description, tier, access)
-  .claude/agents/          committed render for Claude Code, plus Claude-only agents
-  .codex/agents/           committed render for Codex
-  .opencode/agents/        committed render for OpenCode
-  tiers.json               default tier -> model map; see agents/README.md
-  zsh/*.zsh                optional shell config
-```
-
-`hubs_sync [--dry-run] [--hubs PATH,PATH] [--codex-home DIR] [--tool claude|codex|opencode]...`
-links each hub's skills into each tool, symlinks Claude agents, renders Codex and
-OpenCode agents with the machine's `~/.config/dotfiles/tiers.json` overlay and
-copies them in, and writes one managed block of every hub's `persona/global.md`
-into `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`.
-A hub listed later wins a name collision, and every override is printed.
-`--dry-run` narrates instead of acting; `--hubs` and `--codex-home` serve a single
-hub into a private Codex home (an unattended bot, say); `--tool` limits the run.
-
-What the linker never touches: real directories (other installers' skills,
-Codex's `.system/`, Orca's `~/.agents/skills`), symlinks that do not point into a
-hub or a former root, Orca's hooks, and any instruction file with content but no
-hubs markers. A hub path that does not exist is skipped with a warning and its
-links are left alone, even if the hub was synced before (a rename or a move in
-progress loses nothing). Hubs the linker has synced are remembered in
-`~/.local/state/dotfiles/hubs-seen` so a hub *removed from the list* is cleaned
-up. No hubs file at all means "not configured yet": nothing is linked or removed
-and the tool launches stay silent; an empty file means "no hubs" and removes
-every hub link. A hub whose agents fail to render keeps its previous generated
-agents and the failure is reported.
-
-`./deploy.sh --doctor` prints the hubs file, each hub as `ok`, `missing` or
-`render drift`, per-tool counts of hub links and generated agents, and Orca's hook
-status. Skills, agents and personas live only in the hubs; this repository keeps
-just `ai/claude/hooks` (the status line) and `ai/codex/config.toml.managed`.
-
-The development workflow (`/develop-prepare`, `/develop-deliver`) and every other
-shared skill now ship from the personal hub; see that hub's
-`skills/develop/README.md`.
+The `claude()` and `codex()` shell wrappers only keep tracked settings in step:
+the Claude status line (`ai/claude/hooks`, pointed at from `settings.json`) and
+the Codex settings block (`ai/codex/config.toml.managed`). `codex()` also exposes
+the current repository's `.claude/skills` to Codex for that session. Grok keeps
+its own sync and SessionStart hook. Synchronization preserves foreign files; use
+the installer to review collisions.
 
 Declining an AI component disables its automatic catalog sync using a small marker
 under `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/disabled-sync/`. A successful
@@ -192,8 +142,7 @@ Review the summary, fix a failed component, and rerun with `--only`.
 | `install/` | Wizard helpers and auto-discovered component modules; [extension contract](install/README.md) |
 | `zsh/` | Shell startup, functions, aliases and optional completions |
 | `vim/`, `tmux/`, `emacs/` | Editor/multiplexer settings |
-| `agents/` | The hub agent renderer and Codex model check; [agent format and tiers](agents/README.md) |
-| `ai/claude/hooks/`, `ai/codex/config.toml.managed` | Status line and the Codex settings block the linker applies |
+| `ai/claude/hooks/`, `ai/codex/config.toml.managed` | Status line and the Codex settings block the wrappers apply |
 | `ai/grok/` | Grok resources (Grok support is slated for removal) |
 
 To add an application, add `install/modules/<name>.sh` implementing
@@ -202,16 +151,14 @@ shared dependency/link/backup helpers. The wizard discovers the module without
 dispatcher edits. Keep authentication and machine-specific data out of Git.
 
 The `private-config` component clones an optional private repository to
-`~/dotfiles-private`; list it in the hubs file to load it.
+`~/dotfiles-private`; nothing loads it automatically.
 
 ## Verification
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p '*test.py' -v
 zsh zsh/tests/codex_repo_skills_test.zsh
-zsh zsh/tests/agent_catalog_test.zsh
-zsh zsh/tests/hubs_list_test.zsh
-zsh zsh/tests/hubs_sync_test.zsh
+zsh zsh/tests/wrappers_test.zsh
 ```
 
 Installer tests use temporary homes, paths containing spaces and stubbed package

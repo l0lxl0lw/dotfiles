@@ -152,30 +152,25 @@ clone_plugin() {
     return 1
   fi
 }
-# sync_hubs <claude|codex|opencode|all>: prepare the tool's local settings file,
-# then link the active hubs into it through the same hubs_sync the shell
-# wrappers run. "all" syncs every installed tool.
-sync_hubs() {
+# sync_tool <claude|codex|grok>: prepare the tool's local settings file, then
+# apply its tracked settings through the same functions the shell wrappers run.
+sync_tool() {
   local name="$1" dir
   case "$name" in
     claude) dir="$HOME/.claude";;
     codex) dir="${CODEX_HOME:-$HOME/.codex}";;
-    opencode) dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode";;
     grok) dir="${GROK_HOME:-$HOME/.grok}";;
-    all) dir="";;
     *) die "Unknown sync target: $name";;
   esac
-  if [[ -n "$dir" ]]; then
-    check_parents "$dir/settings" || return $?
-    run mkdir -p "$dir"
-  fi
+  check_parents "$dir/settings" || return $?
+  run mkdir -p "$dir"
   case "$name" in
     claude) prepare_settings "$dir/settings.json" "$ROOT/install/defaults/claude.json" || return $?;;
     codex) prepare_settings "$dir/config.toml" /dev/null || return $?;;
   esac
   run env DOTFILES_INSTALL=1 DOTFILES_INSTALL_ROOT="$ROOT" BACKUP_ROOT="$BACKUP_ROOT" \
     zsh -f "$ROOT/install/ai-sync.zsh" "$name"
-  [[ "$name" == all ]] || say "$name: launch the app to sign in; restart existing sessions to reload configuration."
+  say "$name: launch the app to sign in; restart existing sessions to reload configuration."
 }
 # The Orca CLI, if any: ORCA_CLI_COMMAND (the convention Orca's own skills use,
 # and the way tests keep away from the real app), else PATH, else the app bundle.
@@ -233,11 +228,14 @@ doctor() {
     else say "$dst: not managed by this installer"; fi
   done
   say 'Authentication: run gh auth status; launch each selected assistant to verify provider access.'
-  say '--- hubs'
-  DOTFILES_INSTALL_ROOT="$ROOT" zsh -f "$ROOT/install/ai-sync.zsh" doctor || true
+  local orca
+  if orca=$(orca_cli); then
+    say 'Orca hooks:'
+    "$orca" agent hooks status 2>/dev/null | grep -E '^(claude|codex|opencode):' | sed 's/^/  /' || true
+  fi
 }
 usage() {
-  say 'Usage: ./deploy.sh [--only zsh,vim,tmux,emacs,claude,codex,opencode,hubs,grok,private-config] [--dry-run] [--update]'
+  say 'Usage: ./deploy.sh [--only zsh,vim,tmux,emacs,claude,codex,opencode,orca,grok,private-config] [--dry-run] [--update]'
   say '       ./deploy.sh --doctor | --restore BACKUP_ID | --help'
   say 'All install/overwrite choices are interactive. Dry-run and doctor make no changes.'
 }
@@ -286,7 +284,7 @@ main() {
   if [[ "$MODE" == update ]]; then
     say 'Update plugins and optionally selected Homebrew packages. Update dotfiles first with git pull --ff-only, then rerun this command.'
   fi
-  selected=(zsh vim tmux emacs claude codex opencode hubs grok private-config)
+  selected=(zsh vim tmux emacs claude codex opencode orca grok private-config)
   for module in "$ROOT"/install/modules/*.sh; do
     id="${module##*/}"; id="${id%.sh}"
     [[ " ${selected[*]} " == *" $id "* ]] || selected+=("$id")

@@ -128,7 +128,11 @@ _claude_agents() {
 (( $+functions[compdef] )) && compdef _claude_agents ccaa ccta
 
 # ---------------------------------------------------------------------------
-# Linking tracked config into Claude, Codex and Grok user directories
+# Tracked config for Claude, Codex and Grok user directories
+#
+# Skills and context are not synced globally: each project or bot repo carries
+# its own (.claude/skills, CLAUDE.md). What is synced here is the status line,
+# the Codex settings block and the Grok resources.
 #
 # Every tool reads a user-level directory that is a SHARED namespace: our
 # symlinks live next to real directories installed by other tools (gstack under
@@ -149,7 +153,8 @@ _claude_agents() {
 # repo), kept so a machine that still has those links gets them re-pointed
 # rather than orphaned.
 typeset -g _AGENTCFG_PRIVATE="$HOME/dotfiles-private"
-typeset -ga _AGENTCFG_ROOTS=("$HOME/dotfiles" "$_AGENTCFG_PRIVATE" "$HOME/dotfiles" "$HOME/workspace/claude-config")
+typeset -ga _AGENTCFG_ROOTS=("$HOME/dotfiles" "$_AGENTCFG_PRIVATE" "$HOME/workspace/claude-config"
+  "$HOME/personal/zubot" "$HOME/work/azubot" "$HOME/workspace/azubot")
 typeset -gi _AGENTCFG_LINKED=0 _AGENTCFG_REMOVED=0 _AGENTCFG_SKIPPED=0
 
 _agentcfg_reset() { _AGENTCFG_LINKED=0; _AGENTCFG_REMOVED=0; _AGENTCFG_SKIPPED=0 }
@@ -168,10 +173,7 @@ _agentcfg_is_managed() {
   target=$(readlink "$1")
   [[ "$target" == /* ]] || target="${1:h}/$target"
   target="${target:a}"
-  # Active hubs plus legacy roots when zsh/hubs.zsh is loaded; legacy only otherwise.
-  local -a roots=($_AGENTCFG_ROOTS)
-  (( $+functions[_hubs_roots] )) && roots=(${(f)"$(_hubs_roots)"})
-  for root in $roots; do
+  for root in $_AGENTCFG_ROOTS; do
     [[ "$target" == "$root"/* ]] && return 0
   done
   return 1
@@ -206,34 +208,22 @@ _agentcfg_link() {
     echo "  $what: $dst already exists and is not a symlink, leaving it" >&2
     (( _AGENTCFG_SKIPPED++ )); return 1
   fi
-  if (( ${_HUBS_DRY:-0} )); then
-    echo "would link $dst -> $target"; (( _AGENTCFG_LINKED++ )); return 0
-  fi
   ln -sfn "$target" "$dst" && (( _AGENTCFG_LINKED++ ))
 }
 
-# Removal and copy go through these so --dry-run can narrate instead of act.
-_hubs_rm() {
-  if (( ${_HUBS_DRY:-0} )); then echo "would remove $1"; else rm -f -- "$1"; fi
-  (( _AGENTCFG_REMOVED++ ))
-}
-_hubs_cp() {
-  if (( ${_HUBS_DRY:-0} )); then echo "would copy $2 <- $1"; return 0; fi
-  cp -- "$1" "$2"
-}
+_agentcfg_rm() { rm -f -- "$1"; (( _AGENTCFG_REMOVED++ )) }
 
 # _agentcfg_sync_skill_sources <dest-skills-dir> <src-skills-dir>...
 # Agent tools discover skills as <dir>/<name>/SKILL.md, so each source
 # tree may nest them under categories and they get flattened to their basename.
-# A later source wins a name and the override is printed, so a work hub can
-# shadow a personal copy on purpose and the drift stays visible. Missing
+# A later source wins a name and the override is printed. Missing
 # sources are skipped; links into them are not managed, so an absent source
 # never prunes its own links -- the data loss this design exists to prevent.
 _agentcfg_sync_skill_sources() {
   local dst="$1" src f key parent nested
   local -A want
   shift
-  (( ${_HUBS_DRY:-0} )) || mkdir -p "$dst"
+  mkdir -p "$dst"
 
   for src in "$@"; do
     [[ -d "$src" ]] || continue
@@ -255,16 +245,11 @@ _agentcfg_sync_skill_sources() {
   for f in "$dst"/*(N@); do
     _agentcfg_is_managed "$f" || continue
     (( ${+want[${f:t}]} )) && continue
-    _hubs_rm "$f"
+    _agentcfg_rm "$f"
   done
   for key in ${(ko)want}; do
     _agentcfg_link "${want[$key]}" "$dst/$key" "skill '$key'"
   done
-}
-
-# _agentcfg_sync_skills <src-skills-dir> <dest-skills-dir>
-_agentcfg_sync_skills() {
-  _agentcfg_sync_skill_sources "$2" "$1"
 }
 
 # _codex_stage_repo_claude_skills [repo-root]
@@ -315,82 +300,6 @@ _codex_cleanup_repo_claude_skills() {
   rmdir -- "$stage"
 }
 
-# _hubs_copy_generated <dest-dir> <glob> <src-dir>...
-# Codex 0.166 lists symlinked ~/.codex/agents/*.toml but cannot spawn them
-# ("agent type is currently not available"), so generated roles are copied;
-# OpenCode agents get the same treatment so machine tiers can be baked in.
-# A later source wins a name and the override is printed. A copy is ours when
-# it starts with render.py's notice or is listed in .copied-roles from the
-# previous sync; foreign files are never touched.
-_hubs_copy_generated() {
-  local dst="$1" glob="$2" f
-  shift 2
-  local ledger="$dst/.copied-roles" src
-  local -A want
-  for src in "$@"; do
-    [[ -d "$src" ]] || continue
-    for f in "$src"/${~glob}(N-.); do
-      (( ${+want[${f:t}]} )) && echo "override agent '${f:t}': $f over ${want[${f:t}]}"
-      want[${f:t}]="$f"
-    done
-  done
-  local -a copied=()
-  [[ -f "$ledger" ]] && copied=("${(@f)$(<"$ledger")}")
-  (( ${_HUBS_DRY:-0} )) || mkdir -p "$dst"
-  for f in "$dst"/${~glob}(N); do
-    (( ${+want[${f:t}]} )) && continue
-    if _agentcfg_is_managed "$f" || { [[ ! -L "$f" ]] && { _hubs_is_generated "$f" || (( ${copied[(Ie)${f:t}]} > 0 )) } }; then
-      _hubs_rm "$f"
-    fi
-  done
-  local -a now=()
-  for f in ${(ok)want}; do
-    local role="${want[$f]}" out="$dst/$f"
-    if [[ -e "$out" || -L "$out" ]]; then
-      if cmp -s -- "$role" "$out" && [[ ! -L "$out" ]]; then
-        now+=("$f"); continue
-      fi
-      if ! _agentcfg_is_managed "$out" && { [[ -L "$out" ]] || { ! _hubs_is_generated "$out" && (( ${copied[(Ie)$f]} == 0 )) } }; then
-        echo "  agent '$f': $out is not ours, leaving it" >&2
-        (( _AGENTCFG_SKIPPED++ )); continue
-      fi
-      (( ${_HUBS_DRY:-0} )) || rm -f -- "$out"
-    fi
-    _hubs_cp "$role" "$out" && now+=("$f") && (( _AGENTCFG_LINKED++ ))
-  done
-  (( ${_HUBS_DRY:-0} )) || print -rl -- $now > "$ledger"
-}
-
-# True when the file opens with a render notice (old or new renderer), as the
-# first line (TOML) or the line after the frontmatter fence (Markdown).
-_hubs_is_generated() {
-  local first second
-  { IFS= read -r first; IFS= read -r second; } < "$1" 2>/dev/null
-  [[ "$first" == '# Generated by '*'render.py'* ]] && return 0
-  [[ "$first" == '---' && "$second" == '# Generated by '*'render.py'* ]]
-}
-
-# _codex_sync_agent_roles <dest-dir> <src-dir>...
-# Legacy entry point: the first source wins, as the old merge functions
-# expect, until hubs_sync replaces them.
-_codex_sync_agent_roles() {
-  local dst="$1"; shift
-  local -a rev=("${(Oa)@}")
-  _hubs_copy_generated "$dst" '*.toml' "${rev[@]}" >/dev/null
-}
-
-# Warn (never fail) when a Codex tier model in the merged tiers (each hub's
-# tiers.json plus the machine overlay) is absent from the catalog Codex last
-# fetched. Silent when the cache is missing or unreadable.
-#   _hubs_warn_unknown_codex_models <codex-dir> <hub>...
-_hubs_warn_unknown_codex_models() {
-  local cache="$1/models_cache.json"; shift
-  [[ -f "$cache" ]] && (( $+commands[python3] )) || return 0
-  local overlay="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/tiers.json"
-  python3 -B "${_HUBS_DOTFILES:-$HOME/dotfiles}/agents/check_models.py" "$cache" "$overlay" "$@" >&2
-  return 0
-}
-
 # Silent when there was nothing to do.
 _agentcfg_report() {
   (( _AGENTCFG_LINKED || _AGENTCFG_REMOVED || _AGENTCFG_SKIPPED )) && \
@@ -398,16 +307,14 @@ _agentcfg_report() {
   return 0
 }
 
-# Claude-side extras that are not hub content: the statusline hook script and
-# the settings.json repair that points at it. Hooks still live under
-# ai/claude/hooks until plan 4 relocates them.
-#   _hubs_claude_settings <claude-dir>
-_hubs_claude_settings() {
+# Claude: the statusline hook script and the settings.json repair that points
+# at it. Hooks live under ai/claude/hooks.
+#   _claude_settings <claude-dir>
+_claude_settings() {
   emulate -L zsh
   setopt extended_glob
-  local claude_dir="$1" repo="${_HUBS_DOTFILES:-$HOME/dotfiles}/ai/claude" f key
+  local claude_dir="$1" repo="$HOME/dotfiles/ai/claude" f key
   local -A want_h
-  (( ${_HUBS_DRY:-0} )) && { echo "would check hooks and settings.json in $claude_dir"; return 0 }
   # Hooks: top-level files only. ~/.claude/hooks can also hold real,
   # plugin-owned scripts that settings.json depends on -- never overwrite one.
   if [[ -d "$repo/hooks" ]]; then
@@ -417,7 +324,7 @@ _hubs_claude_settings() {
     for f in "$claude_dir"/hooks/*(N@); do
       _agentcfg_is_managed "$f" || continue
       (( ${+want_h[${f:t}]} )) && continue
-      rm -f -- "$f"; (( _AGENTCFG_REMOVED++ ))
+      _agentcfg_rm "$f"
     done
     for key in ${(ko)want_h}; do
       [[ -x "${want_h[$key]}" ]] || chmod +x "${want_h[$key]}"  # fix source, only if wrong
@@ -491,14 +398,12 @@ _hubs_claude_settings() {
   return 0
 }
 
-# Codex-side extra: the managed block spliced into config.toml. The fragment
-# still lives under ai/codex until plan 4 relocates it.
-#   _hubs_codex_config <codex-dir>
-_hubs_codex_config() {
+# Codex: the managed block spliced into config.toml from ai/codex.
+#   _codex_config <codex-dir>
+_codex_config() {
   emulate -L zsh
   setopt extended_glob
-  local codex_dir="$1" repo="${_HUBS_DOTFILES:-$HOME/dotfiles}/ai/codex"
-  (( ${_HUBS_DRY:-0} )) && { echo "would check the managed block in $codex_dir/config.toml"; return 0 }
+  local codex_dir="$1" repo="$HOME/dotfiles/ai/codex"
   # Settings that have to live inside config.toml (status_line and friends).
   #
   # config.toml can't be a symlink to the repo: it also carries machine-local
@@ -567,15 +472,27 @@ _hubs_codex_config() {
   return 0
 }
 
-# Legacy names: the per-tool merge functions are now hubs_sync for one tool.
-claude_merge_config() { hubs_sync --tool claude "$@" }
-codex_merge_config() { hubs_sync --tool codex "$@" }
+# Keep each tool's tracked settings in step. Silent when nothing changes.
+claude_merge_config() {
+  local dir="$HOME/.claude"
+  _agentcfg_enabled claude && [[ -d "$dir" ]] || return 0
+  _agentcfg_reset
+  _claude_settings "$dir"
+  _agentcfg_report claude_merge_config
+}
+codex_merge_config() {
+  local dir="${CODEX_HOME:-$HOME/.codex}"
+  _agentcfg_enabled codex && [[ -d "$dir" ]] || return 0
+  _agentcfg_reset
+  _codex_config "$dir"
+  _agentcfg_report codex_merge_config
+}
 
-# Sync the active hubs into Codex, expose this repository's Claude skills only
+# Apply the Codex settings block, expose this repository's Claude skills only
 # while the process is alive, then hand off to the real binary.
 codex() {
   if ! _agentcfg_enabled codex; then command codex "$@"; return $?; fi
-  hubs_sync --tool codex || return
+  codex_merge_config || return
 
   local stage="" exit_code=1
   stage=$(_codex_stage_repo_claude_skills) || return
@@ -591,19 +508,12 @@ codex() {
   return $exit_code
 }
 
-# Sync the active hubs into Claude, then hand off to the real binary. Claude
-# reads a repository's own .claude/ natively, so nothing is staged.
+# Keep the status line in step, then hand off to the real binary. Claude reads
+# a repository's own .claude/ natively, so nothing is staged.
 claude() {
   if ! _agentcfg_enabled claude; then command claude "$@"; return $?; fi
-  hubs_sync --tool claude || return
+  claude_merge_config || return
   command claude "$@"
-}
-
-# Same for OpenCode, which reads ~/.config/opencode.
-opencode() {
-  if ! _agentcfg_enabled opencode; then command opencode "$@"; return $?; fi
-  hubs_sync --tool opencode || return
-  command opencode "$@"
 }
 
 # Link ~/dotfiles/ai/grok into ~/.grok (skills, agents, hooks, AGENTS.md, settings).
@@ -691,7 +601,3 @@ grok() {
   grok_merge_config
   command grok "$@"
 }
-
-# hubs.zsh defines hubs_sync, which the wrappers above call; load it when this
-# file is sourced on its own (tests, install/ai-sync.zsh).
-(( $+functions[hubs_sync] )) || source "${${(%):-%x}:A:h}/hubs.zsh"
