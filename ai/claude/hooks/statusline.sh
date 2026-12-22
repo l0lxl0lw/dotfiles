@@ -2,7 +2,7 @@
 
 # Claude Code status line.
 #
-#   zubot ⎇ feat/x ↑2 ↓1 · skills · gh:personal · Opus 5
+#   ~/personal/trees/x-zubot · zubot ⎇ feat/x ↑2 ↓1 · gh:personal · Opus 5
 #   ctx ▰▰▰▱▱▱▱▱▱▱ 34%  ·  5h ▰▰▰▰▱▱▱▱▱▱ 38% ↻3.1h  ·  wk ▰▰▱▱▱▱▱▱▱▱ 19% ↻4.2d  ·  claude:work
 #
 # This USED to mirror the Codex CLI status line in ../../codex/config.toml.managed
@@ -186,15 +186,13 @@ meter() {
 
 # Line 1: where you are.
 #
-# Inside a repo the path is mostly a repeat: a worktree path such as
-# ~/personal/trees/<task>-<repo> spells out the repo and branch that follow it. So the path is dropped at the repo root and shown relative to the root in
-# a subfolder; the repo name and branch carry the location. Outside a repo the
-# full path is still the only thing that says where you are.
+# The full path always leads, even inside a repo where it partly repeats the repo
+# and branch: it is the only item that says which checkout on disk this is.
 dir_path=${PWD/#$HOME/\~}
 
 repo_link=""
 git_info=""
-if toplevel=$(git rev-parse --show-toplevel 2>/dev/null); then
+if git rev-parse --show-toplevel &>/dev/null; then
   # Name the repo after its main checkout, not the worktree folder, so every
   # worktree of zubot reads "zubot". The common dir is <main checkout>/.git.
   common_dir=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
@@ -205,11 +203,6 @@ if toplevel=$(git rev-parse --show-toplevel 2>/dev/null); then
   # with a glyph between repo and branch rather than showing where it lives.
   repo_branch_sep=$sep
   [ -n "$common_dir" ] && [ "$git_dir" != "$common_dir" ] && repo_branch_sep=" ${comment}⎇${reset} "
-
-  rel=${PWD#"$(cd "$toplevel" && pwd -P)"}
-  [ "$rel" = "$PWD" ] && rel=${PWD#"$toplevel"}
-  dir_path=""
-  [ -n "$rel" ] && dir_path="${rel#/}"
 
   branch=$(git branch --show-current 2>/dev/null)
   if [ -n "$branch" ]; then
@@ -307,16 +300,13 @@ else
 fi
 [ -n "$claude_account" ] && claude_account="\033[38;2;189;147;249mclaude:${claude_account}${reset}"
 
-# Repo and branch lead; the subfolder (if any) follows them, since it is only
-# meaningful once you know which repo it is in.
-line1=""
+# The path leads, then the repo and branch checked out there.
+line1="${loc_green}${dir_path}${reset}"
 if [ -n "$repo_link" ]; then
-  line1="${repo_link}"
+  line1="${line1}${sep}${repo_link}"
   [ -n "$git_info" ] && line1="${line1}${repo_branch_sep}${git_info}"
-  [ -n "$dir_path" ] && line1="${line1}${sep}${loc_green}${dir_path}${reset}"
-else
-  line1="${loc_green}${dir_path}${reset}"
-  [ -n "$git_info" ] && line1="${line1}${sep}${git_info}"
+elif [ -n "$git_info" ]; then
+  line1="${line1}${sep}${git_info}"
 fi
 [ -n "$gh_profile" ] && line1="${line1}${sep}${gh_profile}"
 
