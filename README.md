@@ -40,7 +40,7 @@ Python and Node are not needed to start the wizard. Linux is not supported by it
 | `orca` | Lets Orca install its hooks and bundled skills for the agents it detects |
 | `grok` | Configures an existing Grok CLI, respecting `GROK_HOME`; missing CLI is reported for manual installation because no verified package is registered |
 | `private-config` | Optionally clones a user-supplied private Git URL into `~/dotfiles-private` |
-| `agent-plugins` | Clones each plugin in `ai/agent-plugins.list` to `~/personal/repos/<name>` and registers it with Claude Code and Codex; see [Agent plugins](#agent-plugins) |
+| `agent-plugins` | Clones each plugin in `ai/agent-plugins.list` to `~/workspace/<name>` and registers it with Claude Code and Codex; see [Agent plugins](#agent-plugins) |
 
 Homebrew is offered only when a missing selected dependency needs it. Existing
 executables are reused. Declining a dependency skips the component. Ordinary
@@ -95,7 +95,7 @@ Existing linked resources remain installed; skipping is not an uninstall.
 External Claude Code and Codex plugins are listed in
 [ai/agent-plugins.list](ai/agent-plugins.list), one per line: a name, the Git
 URL, the `plugin@marketplace` id, the agents (`claude`, `codex` or both) and an
-optional ref. Each one lives in its own clone at `~/personal/repos/<name>`, which
+optional ref. Each one lives in its own clone at `~/workspace/<name>`, which
 both agents register as a local marketplace, so the clone has to stay there.
 Adding a plugin is one line; run `./deploy.sh --only agent-plugins` afterwards.
 

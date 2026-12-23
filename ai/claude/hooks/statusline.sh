@@ -2,7 +2,7 @@
 
 # Claude Code status line.
 #
-#   ~/personal/trees/x-zubot · zubot ⎇ feat/x ↑2 ↓1 · gh:personal · Opus 5
+#   ~/worktrees/x-zubot · zubot ⎇ feat/x ↑2 ↓1 · gh:personal · Opus 5
 #   ctx ▰▰▰▱▱▱▱▱▱▱ 34%  ·  5h ▰▰▰▰▱▱▱▱▱▱ 38% ↻3.1h  ·  wk ▰▰▱▱▱▱▱▱▱▱ 19% ↻4.2d  ·  claude:work
 #
 # This USED to mirror the Codex CLI status line in ../../codex/config.toml.managed

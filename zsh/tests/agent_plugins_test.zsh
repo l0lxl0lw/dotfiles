@@ -26,7 +26,7 @@ compdef() { :; }
 source "$repo_root/zsh/functions.zsh"
 
 fail() { print -u2 -- "FAIL: $1"; return 1 }
-repos="$HOME/personal/repos"
+repos="$HOME/workspace"
 te=tokeneconomizer@tokeneconomizer
 
 # Stub CLIs: log each call and record the plugin the way the real CLIs do (the
