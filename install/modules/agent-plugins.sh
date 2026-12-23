@@ -1,5 +1,5 @@
 # External agent plugins listed in ai/agent-plugins.list: clone each to
-# ~/personal/repos/<name> (the agents install from there), check out its pinned
+# ~/workspace/<name> (the agents install from there), check out its pinned
 # ref if it has one, then register it with Claude Code and Codex where each is
 # installed. The registration logic lives in zsh/agent-plugins.zsh, which the
 # claude() and codex() wrappers also run to put a plugin back after a wiped
@@ -27,7 +27,7 @@ ap_pin() {
 }
 
 install_component() {
-  local root="${AGENT_PLUGINS_ROOT:-$HOME/personal/repos}" list="${AGENT_PLUGINS_FILE:-$ROOT/ai/agent-plugins.list}"
+  local root="${AGENT_PLUGINS_ROOT:-$HOME/workspace}" list="${AGENT_PLUGINS_FILE:-$ROOT/ai/agent-plugins.list}"
   local status=0 rc name url id agents ref tool file needs
   command -v git >/dev/null 2>&1 || { say 'git is missing; install Command Line Tools first.'; return 2; }
   command -v zsh >/dev/null 2>&1 || { say 'zsh is missing.'; return 2; }

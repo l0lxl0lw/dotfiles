@@ -148,13 +148,13 @@ _claude_agents() {
 
 # Anything symlinked out of one of these was put there by us and is ours to
 # remove. ~/dotfiles-private is the optional private overlay, whose skills and
-# agents are linked alongside the public ones. The later entries are
-# pre-migration homes (the personal ~/dotfiles clone and the old Claude config
-# repo), kept so a machine that still has those links gets them re-pointed
-# rather than orphaned.
+# agents are linked alongside the public ones. The later entries are the hubs'
+# old paths, kept so links left there are still cleaned up. Never add anything
+# under ~/workspace: it is the live repo root, and links into it belong to the
+# repos there.
 typeset -g _AGENTCFG_PRIVATE="$HOME/dotfiles-private"
-typeset -ga _AGENTCFG_ROOTS=("$HOME/dotfiles" "$_AGENTCFG_PRIVATE" "$HOME/workspace/claude-config"
-  "$HOME/personal/zubot" "$HOME/work/azubot" "$HOME/workspace/azubot")
+typeset -ga _AGENTCFG_ROOTS=("$HOME/dotfiles" "$_AGENTCFG_PRIVATE"
+  "$HOME/personal/zubot" "$HOME/work/azubot")
 typeset -gi _AGENTCFG_LINKED=0 _AGENTCFG_REMOVED=0 _AGENTCFG_SKIPPED=0
 
 _agentcfg_reset() { _AGENTCFG_LINKED=0; _AGENTCFG_REMOVED=0; _AGENTCFG_SKIPPED=0 }

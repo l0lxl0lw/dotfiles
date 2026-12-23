@@ -1,5 +1,5 @@
 # External agent plugins, each served from its own clone at
-# ~/personal/repos/<name>. deploy.sh --only agent-plugins clones and registers
+# ~/workspace/<name>. deploy.sh --only agent-plugins clones and registers
 # them; the claude() and codex() wrappers re-register any that go missing.
 # See zsh/agent-plugins.zsh. One plugin per line, whitespace-separated:
 #

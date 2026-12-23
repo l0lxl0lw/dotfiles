@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # External agent plugins (ai/agent-plugins.list), each served to Claude Code and
-# Codex from one local clone at ~/personal/repos/<name>. Each tool registers the
+# Codex from one local clone at ~/workspace/<name>. Each tool registers the
 # clone as a local marketplace and records it in its own settings:
 #
 #   Claude  ~/.claude/settings.json   extraKnownMarketplaces.<marketplace>,
@@ -21,7 +21,7 @@
 # parent (tests).
 # ---------------------------------------------------------------------------
 
-_ap_clone() { print -r -- "${AGENT_PLUGINS_ROOT:-$HOME/personal/repos}/$1" }
+_ap_clone() { print -r -- "${AGENT_PLUGINS_ROOT:-$HOME/workspace}/$1" }
 _ap_claude_dir() { print -r -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" }
 _ap_codex_dir() { print -r -- "${CODEX_HOME:-$HOME/.codex}" }
 
@@ -166,6 +166,6 @@ agent_plugins_sync() {
     done
   done
   (( ${#no_clone} )) && \
-    echo "agent-plugins: no clone of ${(j:, :)no_clone} in ${AGENT_PLUGINS_ROOT:-$HOME/personal/repos}; run ~/dotfiles/deploy.sh --only agent-plugins" >&2
+    echo "agent-plugins: no clone of ${(j:, :)no_clone} in ${AGENT_PLUGINS_ROOT:-$HOME/workspace}; run ~/dotfiles/deploy.sh --only agent-plugins" >&2
   return 0
 }

@@ -330,7 +330,7 @@ class InstallTest(unittest.TestCase):
     def test_agent_plugins_clone_register_and_rerun_quietly(self):
         log = self.plugin_stubs()
         proc = self.deploy("--only", "agent-plugins", answers="y\nb\nb\n")
-        repos = self.home / "personal/repos"
+        repos = self.home / "workspace"
         self.assertEqual((repos / "alpha/VERSION").read_text(), "v2")
         settings = json.loads((self.home / ".claude/settings.json").read_text())
         self.assertEqual(settings["env"], {"KEEP": "value"})
@@ -351,7 +351,7 @@ class InstallTest(unittest.TestCase):
     def test_agent_plugins_pinned_ref_checked_out_and_kept(self):
         self.plugin_stubs(ref="v1")
         proc = self.deploy("--only", "agent-plugins", answers="y\nb\nb\n")
-        clone = self.home / "personal/repos/alpha"
+        clone = self.home / "workspace/alpha"
         self.assertEqual((clone / "VERSION").read_text(), "v1", proc.stdout + proc.stderr)
         head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout
         proc = self.deploy("--update", "--only", "agent-plugins", answers="y\nb\n")

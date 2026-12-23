@@ -37,8 +37,11 @@ claude --agent "two words" >/dev/null 2>&1 || exit_code=$?
 # A stale link into a retired hub is recognised as ours by the status-line sync.
 mkdir -p "$HOME/.claude/hooks"
 ln -s "$HOME/personal/zubot/hooks/gone.sh" "$HOME/.claude/hooks/gone.sh"
+# Links into the live repo root belong to the repos there and stay.
+ln -s "$HOME/workspace/zubot/hooks/live.sh" "$HOME/.claude/hooks/live.sh"
 claude >/dev/null 2>&1 || true
 [[ ! -L "$HOME/.claude/hooks/gone.sh" ]] || fail "stale hub hook link was kept"
+[[ -L "$HOME/.claude/hooks/live.sh" ]] || fail "link into ~/workspace was removed"
 
 # A declined Claude component still launches but performs no sync.
 command rm -rf -- "$HOME/.claude" "$report"
